@@ -1,14 +1,7 @@
 --[[
-	Roselith :: loader
-	Single-file entrypoint. Pulls every module from the repo's src/ tree and boots
-	them in dependency order. No packer, no build step: edit src/, push, and the
-	loadstring picks the change up.
 
-	Set REPO below to your GitHub "owner/name". Keep the repo public: raw
-	GitHub URLs do not carry credentials.
-
-	Overrides, handy while testing:
-		getgenv().RoselithRepo = "someone/roselith"
+	testing overrides:
+		getgenv().RoselithRepo = "hellololimaremnavibecoder/roselith"
 		getgenv().RoselithBranch = "dev"
 ]]
 
