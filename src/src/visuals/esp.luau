@@ -1,0 +1,438 @@
+-- Roselith :: esp
+-- Instance-based overlay (no Drawing dependency) plus Highlight chams.
+-- One cached bundle per player, hidden rather than rebuilt when unused.
+
+local ctx = ...
+
+local ESP = { __name = "esp" }
+
+local Runtime, Settings, Targets
+
+local gui = nil
+local bundles = {}      -- [player] = element bundle
+local highlights = {}   -- [character] = Highlight
+
+local BOX_PADDING = 6
+local HEAD_DOT_SIZE = 6
+
+--------------------------------------------------------------------------------
+-- construction
+--------------------------------------------------------------------------------
+
+local function container()
+	local playerGui = nil
+	local ok, result = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	if ok and result then
+		return result
+	end
+	local player = Runtime.localPlayer()
+	if player then
+		playerGui = player:FindFirstChildOfClass("PlayerGui")
+	end
+	return playerGui
+end
+
+local function ensureGui()
+	if gui and gui.Parent then
+		return gui
+	end
+	local screenGui = Instance.new("ScreenGui")
+	screenGui.Name = "Roselith"
+	screenGui.IgnoreGuiInset = true
+	screenGui.ResetOnSpawn = false
+	screenGui.DisplayOrder = 999
+	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+	local parent = container()
+	if parent then
+		screenGui.Parent = parent
+	end
+	gui = screenGui
+	return gui
+end
+
+local function newInstance(className, properties)
+	local instance = Instance.new(className)
+	for key, value in pairs(properties or {}) do
+		instance[key] = value
+	end
+	return instance
+end
+
+local function buildBundle()
+	local root = ensureGui()
+	if not root then
+		return nil
+	end
+
+	local group = newInstance("Frame", {
+		Name = "target",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Visible = false,
+		Parent = root,
+	})
+
+	local fill = newInstance("Frame", {
+		Name = "fill",
+		BackgroundColor3 = Color3.fromRGB(124, 227, 198),
+		BackgroundTransparency = 0.85,
+		BorderSizePixel = 0,
+		Parent = group,
+	})
+
+	local box = newInstance("Frame", {
+		Name = "box",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Parent = group,
+	})
+	local stroke = newInstance("UIStroke", {
+		Color = Color3.fromRGB(124, 227, 198),
+		Thickness = 1,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		Parent = box,
+	})
+
+	local healthBack = newInstance("Frame", {
+		Name = "healthBack",
+		BackgroundColor3 = Color3.fromRGB(20, 20, 20),
+		BackgroundTransparency = 0.35,
+		BorderSizePixel = 0,
+		Parent = group,
+	})
+
+	local healthFill = newInstance("Frame", {
+		Name = "healthFill",
+		BackgroundColor3 = Color3.fromRGB(124, 227, 198),
+		BorderSizePixel = 0,
+		Parent = healthBack,
+	})
+
+	local nameLabel = newInstance("TextLabel", {
+		Name = "name",
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamMedium,
+		TextSize = 13,
+		TextColor3 = Color3.fromRGB(240, 240, 240),
+		TextStrokeTransparency = 0.4,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Parent = group,
+	})
+
+	local distanceLabel = newInstance("TextLabel", {
+		Name = "distance",
+		BackgroundTransparency = 1,
+		Font = Enum.Font.Gotham,
+		TextSize = 12,
+		TextColor3 = Color3.fromRGB(200, 200, 200),
+		TextStrokeTransparency = 0.4,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Parent = group,
+	})
+
+	local weaponLabel = newInstance("TextLabel", {
+		Name = "weapon",
+		BackgroundTransparency = 1,
+		Font = Enum.Font.Gotham,
+		TextSize = 11,
+		TextColor3 = Color3.fromRGB(170, 170, 170),
+		TextStrokeTransparency = 0.4,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Parent = group,
+	})
+
+	local headDot = newInstance("Frame", {
+		Name = "headDot",
+		BackgroundColor3 = Color3.fromRGB(124, 227, 198),
+		BorderSizePixel = 0,
+		Parent = group,
+	})
+	newInstance("UICorner", { CornerRadius = UDim.new(1, 0), Parent = headDot })
+
+	local snapLine = newInstance("Frame", {
+		Name = "snapLine",
+		BackgroundColor3 = Color3.fromRGB(124, 227, 198),
+		BackgroundTransparency = 0.35,
+		BorderSizePixel = 0,
+		Parent = group,
+	})
+
+	return {
+		group = group,
+		box = box,
+		stroke = stroke,
+		fill = fill,
+		healthBack = healthBack,
+		healthFill = healthFill,
+		nameLabel = nameLabel,
+		distanceLabel = distanceLabel,
+		weaponLabel = weaponLabel,
+		headDot = headDot,
+		snapLine = snapLine,
+	}
+end
+
+--------------------------------------------------------------------------------
+-- chams
+--------------------------------------------------------------------------------
+
+local function applyHighlight(entry, colour)
+	local character = entry.character
+	local highlight = highlights[character]
+	if not highlight or highlight.Parent ~= character then
+		highlight = newInstance("Highlight", {
+			Name = "RoselithCham",
+			Adornee = character,
+			Parent = character,
+		})
+		highlights[character] = highlight
+	end
+	highlight.FillColor = colour
+	highlight.FillTransparency = 0.55
+	highlight.OutlineColor = colour
+	highlight.OutlineTransparency = 0
+	if Settings.bool("esp_walls") then
+		highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	else
+		highlight.DepthMode = Enum.HighlightDepthMode.Occluded
+	end
+	return highlight
+end
+
+local function clearHighlight(character)
+	local highlight = highlights[character]
+	if highlight then
+		pcall(function()
+			highlight:Destroy()
+		end)
+		highlights[character] = nil
+	end
+end
+
+local function clearAllHighlights()
+	for character in pairs(highlights) do
+		clearHighlight(character)
+	end
+end
+
+--------------------------------------------------------------------------------
+-- per-frame
+--------------------------------------------------------------------------------
+
+local function orientLine(line, fromPoint, toPoint)
+	local delta = toPoint - fromPoint
+	local length = delta.Magnitude
+	if length < 0.5 then
+		line.Visible = false
+		return
+	end
+	line.Visible = true
+	line.Position = UDim2.fromOffset(fromPoint.X, fromPoint.Y)
+	line.Size = UDim2.fromOffset(length, 1)
+	line.Rotation = math.deg(math.atan2(delta.Y, delta.X))
+end
+
+local function hideBundle(bundle)
+	bundle.group.Visible = false
+end
+
+local function updateBundle(entry, rect, cameraPosition)
+	local bundle = bundles[entry.player]
+	if not bundle then
+		bundle = buildBundle()
+		if not bundle then
+			return
+		end
+		bundles[entry.player] = bundle
+	end
+
+	local colour = Settings.color("esp_color")
+	bundle.stroke.Color = colour
+	bundle.headDot.BackgroundColor3 = colour
+	bundle.snapLine.BackgroundColor3 = Settings.color("esp_snaplinecolor")
+	bundle.weaponLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+
+	bundle.group.Visible = true
+
+	local x = rect.x - BOX_PADDING
+	local y = rect.y - BOX_PADDING
+	local width = rect.width + BOX_PADDING * 2
+	local height = rect.height + BOX_PADDING * 2
+
+	bundle.box.Position = UDim2.fromOffset(x, y)
+	bundle.box.Size = UDim2.fromOffset(width, height)
+	bundle.box.Visible = Settings.bool("esp_box")
+
+	bundle.fill.Position = UDim2.fromOffset(x, y)
+	bundle.fill.Size = UDim2.fromOffset(width, height)
+	bundle.fill.Visible = Settings.bool("esp_fill")
+	if bundle.fill.Visible then
+		bundle.fill.BackgroundColor3 = Settings.color("esp_fillcolor")
+		bundle.fill.BackgroundTransparency = 1 - Settings.transparency("esp_fillcolor") - 0.65
+		if bundle.fill.BackgroundTransparency < 0.2 then
+			bundle.fill.BackgroundTransparency = 0.2
+		end
+	end
+
+	local humanoid = entry.humanoid
+	local healthPercent = 1
+	if humanoid and humanoid.MaxHealth > 0 then
+		healthPercent = math.clamp(humanoid.Health / humanoid.MaxHealth, 0, 1)
+	end
+
+	local barWidth = 3
+	bundle.healthBack.Visible = Settings.bool("esp_health")
+	if bundle.healthBack.Visible then
+		bundle.healthBack.Position = UDim2.fromOffset(x - barWidth - 3, y)
+		bundle.healthBack.Size = UDim2.fromOffset(barWidth, height)
+		bundle.healthFill.Size = UDim2.fromScale(1, healthPercent)
+		bundle.healthFill.Position = UDim2.fromScale(0, 1 - healthPercent)
+		bundle.healthFill.BackgroundColor3 = Color3.fromRGB(
+			math.floor(255 - 155 * healthPercent),
+			math.floor(80 + 175 * healthPercent),
+			90
+		)
+	end
+
+	bundle.nameLabel.Visible = Settings.bool("esp_name")
+	if bundle.nameLabel.Visible then
+		bundle.nameLabel.Text = entry.player.DisplayName
+		bundle.nameLabel.Position = UDim2.fromOffset(x - 40, y - 18)
+		bundle.nameLabel.Size = UDim2.fromOffset(width + 80, 16)
+	end
+
+	bundle.distanceLabel.Visible = Settings.bool("esp_distance")
+	if bundle.distanceLabel.Visible then
+		local studs = math.floor((entry.root.Position - cameraPosition).Magnitude)
+		bundle.distanceLabel.Text = tostring(studs) .. "m"
+		bundle.distanceLabel.Position = UDim2.fromOffset(x - 40, y + height + 2)
+		bundle.distanceLabel.Size = UDim2.fromOffset(width + 80, 14)
+	end
+
+	bundle.weaponLabel.Visible = Settings.bool("esp_weapon")
+	if bundle.weaponLabel.Visible then
+		local weapon = Runtime.weaponName(entry.character)
+		bundle.weaponLabel.Text = weapon
+		local weaponY = y + height + 16
+		if bundle.distanceLabel.Visible then
+			weaponY = weaponY + 12
+		end
+		bundle.weaponLabel.Position = UDim2.fromOffset(x - 40, weaponY)
+		bundle.weaponLabel.Size = UDim2.fromOffset(width + 80, 14)
+	end
+
+	local head = entry.character:FindFirstChild("Head")
+	local headScreen = nil
+	if head and head:IsA("BasePart") then
+		headScreen = Runtime.worldToScreen(head.Position)
+	end
+
+	bundle.headDot.Visible = false
+	if Settings.bool("esp_headdot") and headScreen then
+		bundle.headDot.Visible = true
+		bundle.headDot.Size = UDim2.fromOffset(HEAD_DOT_SIZE, HEAD_DOT_SIZE)
+		bundle.headDot.Position = UDim2.fromOffset(headScreen.X - HEAD_DOT_SIZE / 2, headScreen.Y - HEAD_DOT_SIZE / 2)
+	end
+
+	if Settings.bool("esp_snapline") then
+		local viewport = Runtime.viewport()
+		local from = Vector2.new(viewport.X / 2, viewport.Y)
+		local target = Vector2.new(x + width / 2, y + height)
+		orientLine(bundle.snapLine, from, target)
+	else
+		bundle.snapLine.Visible = false
+	end
+end
+
+function ESP.Init()
+	Runtime = ctx.modules.runtime
+	Settings = ctx.modules.settings
+	Targets = ctx.modules.targets
+	ensureGui()
+end
+
+function ESP.Update()
+	local enabled = Settings.bool("esp_enabled")
+	local wantChams = enabled and Settings.bool("esp_chams")
+	local showTeam = Settings.bool("esp_team")
+	local visibleOnly = Settings.bool("esp_visible_only")
+	local maxDistance = Settings.number("esp_maxdist", 1200)
+	local camera = Runtime.camera()
+
+	if not camera then
+		return
+	end
+
+	if not enabled then
+		for _, bundle in pairs(bundles) do
+			hideBundle(bundle)
+		end
+		if next(highlights) then
+			clearAllHighlights()
+		end
+		return
+	end
+
+	local cameraPosition = camera.CFrame.Position
+	local localCharacter = Runtime.localPlayer() and Runtime.localPlayer().Character
+	local activePlayers = {}
+
+	for _, entry in ipairs(Targets.players()) do
+		local include = showTeam or not entry.friendly
+		if include and (entry.root.Position - cameraPosition).Magnitude <= maxDistance then
+			local rect = Runtime.screenBounds(entry.character)
+			local drawable = rect ~= nil
+			if drawable and visibleOnly then
+				local headPart = entry.character:FindFirstChild("Head") or entry.root
+				drawable = Runtime.visible(headPart, { localCharacter, entry.character })
+			end
+			if drawable and rect then
+				activePlayers[entry.player] = true
+				updateBundle(entry, rect, cameraPosition)
+			end
+		end
+
+		if wantChams then
+			local colour = entry.friendly and Color3.fromRGB(110, 180, 250) or Settings.color("esp_color")
+			applyHighlight(entry, colour)
+		end
+	end
+
+	for player, bundle in pairs(bundles) do
+		if not activePlayers[player] then
+			hideBundle(bundle)
+		end
+	end
+
+	if not wantChams then
+		clearAllHighlights()
+	else
+		for character in pairs(highlights) do
+			local characterParent = character.Parent
+			if not characterParent then
+				clearHighlight(character)
+			end
+		end
+	end
+end
+
+function ESP.Unload()
+	for player, bundle in pairs(bundles) do
+		pcall(function()
+			bundle.group:Destroy()
+		end)
+		bundles[player] = nil
+	end
+	clearAllHighlights()
+	if gui then
+		pcall(function()
+			gui:Destroy()
+		end)
+		gui = nil
+	end
+end
+
+return ESP
