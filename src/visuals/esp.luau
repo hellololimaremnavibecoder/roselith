@@ -14,9 +14,19 @@ local highlights = {}   -- [character] = Highlight
 
 local BOX_PADDING = 8
 local HEAD_DOT_SIZE = 5
-local CORNER_LENGTH = 8
+local CORNER_LENGTH = 10
 local CORNER_THICKNESS = 2
 local ACCENT = Color3.fromRGB(226, 110, 148)
+local GLOW_COLOR = Color3.fromRGB(255, 150, 190)
+
+local function gradientSequence(main)
+	return ColorSequence.new({
+		ColorSequenceKeypoint.new(0, main),
+		ColorSequenceKeypoint.new(0.35, Color3.fromRGB(255, 214, 230)),
+		ColorSequenceKeypoint.new(0.7, Color3.fromRGB(190, 110, 255)),
+		ColorSequenceKeypoint.new(1, main),
+	})
+end
 
 --------------------------------------------------------------------------------
 -- construction
@@ -92,6 +102,40 @@ local function buildBundle()
 		BorderSizePixel = 0,
 		Parent = group,
 	})
+	local fillGradient = newInstance("UIGradient", {
+		Name = "fillGradient",
+		Color = gradientSequence(ACCENT),
+		Rotation = 35,
+		Parent = fill,
+	})
+
+	-- Two soft strokes behind the box give the bloom without a second box.
+	local glowOuter = newInstance("Frame", {
+		Name = "glowOuter",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Parent = group,
+	})
+	local glowOuterStroke = newInstance("UIStroke", {
+		Color = GLOW_COLOR,
+		Thickness = 7,
+		Transparency = 0.9,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		Parent = glowOuter,
+	})
+	local glowInner = newInstance("Frame", {
+		Name = "glowInner",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Parent = group,
+	})
+	local glowInnerStroke = newInstance("UIStroke", {
+		Color = GLOW_COLOR,
+		Thickness = 3,
+		Transparency = 0.72,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		Parent = glowInner,
+	})
 
 	local box = newInstance("Frame", {
 		Name = "box",
@@ -101,10 +145,16 @@ local function buildBundle()
 	})
 	local stroke = newInstance("UIStroke", {
 		Color = ACCENT,
-		Thickness = 1,
-		Transparency = 0.15,
+		Thickness = 1.2,
+		Transparency = 0.05,
 		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		Parent = box,
+	})
+	local boxGradient = newInstance("UIGradient", {
+		Name = "boxGradient",
+		Color = gradientSequence(ACCENT),
+		Rotation = 35,
+		Parent = stroke,
 	})
 
 	-- Eight little bars make the corner brackets. Cheap, and far easier to read
@@ -179,6 +229,37 @@ local function buildBundle()
 		Parent = group,
 	})
 	newInstance("UICorner", { CornerRadius = UDim.new(1, 0), Parent = headDot })
+	local headDotStroke = newInstance("UIStroke", {
+		Color = Color3.fromRGB(255, 235, 242),
+		Thickness = 1,
+		Transparency = 0.35,
+		Parent = headDot,
+	})
+
+	local healthText = newInstance("TextLabel", {
+		Name = "healthText",
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamBold,
+		TextSize = 10,
+		TextColor3 = Color3.fromRGB(235, 255, 240),
+		TextStrokeColor3 = Color3.fromRGB(0, 0, 0),
+		TextStrokeTransparency = 0.1,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Parent = group,
+	})
+
+	local arrow = newInstance("TextLabel", {
+		Name = "offscreenArrow",
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamBold,
+		Text = "➤",
+		TextSize = 26,
+		TextColor3 = ACCENT,
+		TextStrokeColor3 = Color3.fromRGB(0, 0, 0),
+		TextStrokeTransparency = 0.2,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Parent = group,
+	})
 
 	local snapLine = newInstance("Frame", {
 		Name = "snapLine",
@@ -193,14 +274,23 @@ local function buildBundle()
 		group = group,
 		box = box,
 		stroke = stroke,
+		boxGradient = boxGradient,
+		glowOuter = glowOuter,
+		glowOuterStroke = glowOuterStroke,
+		glowInner = glowInner,
+		glowInnerStroke = glowInnerStroke,
 		corners = corners,
 		fill = fill,
+		fillGradient = fillGradient,
 		healthBack = healthBack,
 		healthFill = healthFill,
+		healthText = healthText,
 		nameLabel = nameLabel,
 		distanceLabel = distanceLabel,
 		weaponLabel = weaponLabel,
 		headDot = headDot,
+		headDotStroke = headDotStroke,
+		arrow = arrow,
 		snapLine = snapLine,
 	}
 end
@@ -269,7 +359,24 @@ local function hideBundle(bundle)
 	bundle.group.Visible = false
 end
 
-local function updateBundle(entry, rect, cameraPosition)
+local function hideBundleExtras(bundle)
+	bundle.box.Visible = false
+	bundle.fill.Visible = false
+	bundle.healthBack.Visible = false
+	bundle.healthText.Visible = false
+	bundle.nameLabel.Visible = false
+	bundle.distanceLabel.Visible = false
+	bundle.weaponLabel.Visible = false
+	bundle.headDot.Visible = false
+	bundle.snapLine.Visible = false
+	bundle.glowOuter.Visible = false
+	bundle.glowInner.Visible = false
+	for _, corner in ipairs(bundle.corners) do
+		corner.Visible = false
+	end
+end
+
+local function updateBundle(entry, rect, cameraPosition, now, viewport)
 	local bundle = bundles[entry.player]
 	if not bundle then
 		bundle = buildBundle()
@@ -279,13 +386,80 @@ local function updateBundle(entry, rect, cameraPosition)
 		bundles[entry.player] = bundle
 	end
 
-	local colour = Settings.color("esp_color")
-	bundle.stroke.Color = colour
-	bundle.headDot.BackgroundColor3 = colour
-	bundle.snapLine.BackgroundColor3 = Settings.color("esp_snaplinecolor")
-	bundle.weaponLabel.TextColor3 = Color3.fromRGB(200, 200, 204)
+	now = now or os.clock()
+	viewport = viewport or Runtime.viewport()
+
+	local base = Settings.color("esp_color")
+	local gradientOn = Settings.bool("esp_gradient")
+	local pulse = Settings.bool("esp_pulse")
+	if gradientOn then
+		local hue = (now * 0.07) % 1
+		base = base:Lerp(Color3.fromHSV(hue, 0.55, 1), 0.5)
+	end
 
 	bundle.group.Visible = true
+	bundle.stroke.Color = base
+	bundle.stroke.Transparency = pulse and (0.05 + 0.2 * (0.5 + 0.5 * math.sin(now * 6))) or 0.05
+	bundle.headDot.BackgroundColor3 = base
+	bundle.headDotStroke.Color = Color3.fromRGB(255, 235, 242)
+	bundle.snapLine.BackgroundColor3 = Settings.color("esp_snaplinecolor")
+	bundle.weaponLabel.TextColor3 = base:Lerp(Color3.fromRGB(255, 255, 255), 0.35)
+	bundle.arrow.TextColor3 = base
+
+	if gradientOn then
+		local sequence = gradientSequence(base)
+		bundle.boxGradient.Enabled = true
+		bundle.boxGradient.Color = sequence
+		bundle.boxGradient.Rotation = (now * 85) % 360
+		bundle.fillGradient.Enabled = true
+		bundle.fillGradient.Color = sequence
+		bundle.fillGradient.Rotation = (-now * 70) % 360
+	else
+		bundle.boxGradient.Enabled = false
+		bundle.fillGradient.Enabled = false
+	end
+
+	-- Off-screen: one arrow at the edge pointing the way, nothing else.
+	if not rect then
+		hideBundleExtras(bundle)
+		local showArrow = Settings.bool("esp_offscreen")
+		bundle.arrow.Visible = showArrow
+		if not showArrow then
+			bundle.group.Visible = false
+			return
+		end
+
+		local screen, onScreen = Runtime.worldToScreen(entry.root.Position)
+		local center = viewport * 0.5
+		local direction = Vector2.new(0, 1)
+		if screen then
+			direction = screen - center
+			if not onScreen and direction.Magnitude < 1 then
+				direction = Vector2.new(0, 1)
+			end
+		end
+		if direction.Magnitude < 0.5 then
+			direction = Vector2.new(0, 1)
+		end
+		direction = direction.Unit
+
+		local margin = 46
+		local scaleX = math.huge
+		local scaleY = math.huge
+		if math.abs(direction.X) > 0.001 then
+			scaleX = (center.X - margin) / math.abs(direction.X)
+		end
+		if math.abs(direction.Y) > 0.001 then
+			scaleY = (center.Y - margin) / math.abs(direction.Y)
+		end
+		local scale = math.min(scaleX, scaleY)
+		local point = center + direction * math.max(scale, 0)
+		bundle.arrow.Position = UDim2.fromOffset(point.X, point.Y)
+		bundle.arrow.Rotation = math.deg(math.atan2(direction.Y, direction.X))
+		return
+	end
+
+	bundle.arrow.Visible = false
 
 	local x = rect.x - BOX_PADDING
 	local y = rect.y - BOX_PADDING
@@ -296,6 +470,21 @@ local function updateBundle(entry, rect, cameraPosition)
 	bundle.box.Position = UDim2.fromOffset(x, y)
 	bundle.box.Size = UDim2.fromOffset(width, height)
 	bundle.box.Visible = boxVisible
+
+	local glowOn = Settings.bool("esp_glow") and boxVisible
+	bundle.glowOuter.Visible = glowOn
+	bundle.glowInner.Visible = glowOn
+	if glowOn then
+		local bloom = pulse and (0.86 + 0.06 * math.sin(now * 4)) or 0.9
+		bundle.glowOuter.Position = UDim2.fromOffset(x, y)
+		bundle.glowOuter.Size = UDim2.fromOffset(width, height)
+		bundle.glowInner.Position = UDim2.fromOffset(x, y)
+		bundle.glowInner.Size = UDim2.fromOffset(width, height)
+		bundle.glowOuterStroke.Color = base
+		bundle.glowInnerStroke.Color = base
+		bundle.glowOuterStroke.Transparency = bloom
+		bundle.glowInnerStroke.Transparency = math.max(0.45, bloom - 0.16)
+	end
 
 	local corners = bundle.corners
 	if boxVisible then
@@ -318,19 +507,24 @@ local function updateBundle(entry, rect, cameraPosition)
 	end
 	for _, corner in ipairs(corners) do
 		corner.Visible = boxVisible
-		corner.BackgroundColor3 = colour
+		corner.BackgroundColor3 = base
 	end
 
 	bundle.fill.Position = UDim2.fromOffset(x, y)
 	bundle.fill.Size = UDim2.fromOffset(width, height)
 	bundle.fill.Visible = Settings.bool("esp_fill")
 	if bundle.fill.Visible then
-		bundle.fill.BackgroundColor3 = Settings.color("esp_fillcolor")
+		local fillColour = Settings.color("esp_fillcolor")
+		if gradientOn then
+			fillColour = fillColour:Lerp(base, 0.35)
+		end
+		bundle.fill.BackgroundColor3 = fillColour
 		bundle.fill.BackgroundTransparency = math.clamp(
-			0.65 + 0.3 * Settings.transparency("esp_fillcolor"),
+			0.62 + 0.3 * Settings.transparency("esp_fillcolor"),
 			0.2,
 			0.97
 		)
+		bundle.fillGradient.Color = gradientSequence(fillColour)
 	end
 
 	local humanoid = entry.humanoid
@@ -347,6 +541,15 @@ local function updateBundle(entry, rect, cameraPosition)
 		bundle.healthFill.Size = UDim2.fromScale(1, healthPercent)
 		bundle.healthFill.Position = UDim2.fromScale(0, 1 - healthPercent)
 		bundle.healthFill.BackgroundColor3 = Color3.fromHSV(0.33 * healthPercent, 0.75, 1)
+
+		bundle.healthText.Visible = Settings.bool("esp_healthtext")
+		if bundle.healthText.Visible then
+			bundle.healthText.Text = tostring(math.floor(healthPercent * 100 + 0.5)) .. "%"
+			bundle.healthText.Position = UDim2.fromOffset(x - 36, y + height * 0.5 - 7)
+			bundle.healthText.Size = UDim2.fromOffset(28, 14)
+		end
+	else
+		bundle.healthText.Visible = false
 	end
 
 	bundle.nameLabel.Visible = Settings.bool("esp_name")
@@ -391,7 +594,6 @@ local function updateBundle(entry, rect, cameraPosition)
 	end
 
 	if Settings.bool("esp_snapline") then
-		local viewport = Runtime.viewport()
 		local from = Vector2.new(viewport.X / 2, viewport.Y)
 		local target = Vector2.new(x + width / 2, y + height)
 		orientLine(bundle.snapLine, from, target)
@@ -431,6 +633,8 @@ function ESP.Update()
 	local cameraPosition = camera.CFrame.Position
 	local localCharacter = Runtime.localPlayer() and Runtime.localPlayer().Character
 	local activePlayers = {}
+	local now = os.clock()
+	local viewport = Runtime.viewport()
 
 	if not Targets then
 		return
@@ -441,13 +645,17 @@ function ESP.Update()
 		if include and (entry.root.Position - cameraPosition).Magnitude <= maxDistance then
 			local rect = Runtime.screenBounds(entry.character)
 			local drawable = rect ~= nil
+			local offscreenWanted = rect == nil and Settings.bool("esp_offscreen")
 			if drawable and visibleOnly then
 				local headPart = entry.character:FindFirstChild("Head") or entry.root
 				drawable = Runtime.visible(headPart, { localCharacter, entry.character })
 			end
-			if drawable and rect then
+			if rect and drawable then
 				activePlayers[entry.player] = true
-				updateBundle(entry, rect, cameraPosition)
+				updateBundle(entry, rect, cameraPosition, now, viewport)
+			elseif offscreenWanted then
+				activePlayers[entry.player] = true
+				updateBundle(entry, nil, cameraPosition, now, viewport)
 			end
 		end
 

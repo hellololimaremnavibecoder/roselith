@@ -118,7 +118,14 @@ local function buildAim(window)
 	local rage = aim:section({ name = "ragebot" })
 	toggle(rage, "enabled", "rage_enabled", "drive the fighter remote directly at the closest enemy")
 	dropdown(rage, "weapon slot", "rage_slot", { "Primary", "Secondary", "Melee" }, "slot re-equipped while active")
-	slider(rage, "fire rate", "rage_firerate", 0.05, 0.5, "s", 0.01, "delay between UseItem pushes; 0.1 is 10/s, 0.05 is the floor")
+	dropdown(rage, "hit part", "rage_aimpart", { "head", "torso", "root", "closest" }, "part the shot is aimed at")
+	dropdown(rage, "priority", "rage_target", { "distance", "health", "screen" }, "how the next target is chosen")
+	slider(rage, "fire rate", "rage_firerate", 0.05, 0.5, "s", 0.01, "delay between UseItem pushes; 0.06 is ~16/s")
+	slider(rage, "prediction", "rage_prediction", 0, 0.5, "s", 0.01, "lead a moving target by its velocity")
+	slider(rage, "max distance", "rage_maxdist", 100, 3000, "st", 50)
+	toggle(rage, "visible only", "rage_visible", "require a clear line of sight")
+	toggle(rage, "target lock", "rage_lock", "stay on one player for a moment instead of twitching between targets")
+	slider(rage, "hit chance", "rage_hitchance", 0, 100, "%", 1)
 	toggle(rage, "desync", "rage_desync", "step onto the target for the single frame each shot is sent; off fires without moving you")
 
 	local extra = aim:section({ name = "rage extras", side = "right" })
@@ -170,6 +177,11 @@ local function buildVisuals(window)
 	slider(esp, "max distance", "esp_maxdist", 100, 3000, "st", 50)
 	toggle(esp, "visible only", "esp_visible_only")
 	toggle(esp, "show teammates", "esp_team")
+	toggle(esp, "glow", "esp_glow", "soft bloom around every box")
+	toggle(esp, "animated gradient", "esp_gradient", "cycle the border and fill colours")
+	toggle(esp, "pulse", "esp_pulse", "breathe the glow and stroke")
+	toggle(esp, "offscreen arrows", "esp_offscreen", "point at targets outside your view")
+	toggle(esp, "health text", "esp_healthtext", "show the exact health number")
 
 	local chams = visuals:section({ name = "chams", side = "right" })
 	toggle(chams, "chams", "esp_chams", "highlight through walls")
@@ -207,6 +219,124 @@ local function buildWorld(window)
 
 	local client = world:section({ name = "client", side = "right" })
 	toggle(client, "anti afk", "world_antiafk")
+end
+
+local function buildCosmetics(window)
+	local tab = window:tab({ name = "cosmetics" })
+
+	local skins = tab:section({ name = "skin changer" })
+	toggle(skins, "enabled", "skin_enabled", "client-side skin swaps; needs an executor with memory_read / memory_write")
+	skins:button({
+		name = "open skin picker",
+		callback = function()
+			local module = ctx.modules.skins
+			if module and type(module.show) == "function" then
+				module.show("skins")
+			else
+				Window.notify("skin changer unavailable in this executor")
+			end
+		end,
+	})
+	skins:button({
+		name = "unlock all weapon skins",
+		callback = function()
+			local module = ctx.modules.skins
+			if module and type(module.show) == "function" then
+				module.show("skins")
+				Window.notify("every loaded skin is selectable in the picker")
+			else
+				Window.notify("skin changer unavailable in this executor")
+			end
+		end,
+	})
+	skins:button({
+		name = "unlock all charms",
+		callback = function()
+			local module = ctx.modules.skins
+			if module and type(module.show) == "function" then
+				module.show("charms")
+			else
+				Window.notify("skin changer unavailable in this executor")
+			end
+		end,
+	})
+	skins:button({
+		name = "unlock all finishers",
+		callback = function()
+			local module = ctx.modules.skins
+			if module and type(module.show) == "function" then
+				module.show("finishers")
+			else
+				Window.notify("skin changer unavailable in this executor")
+			end
+		end,
+	})
+
+	local restore = tab:section({ name = "restore", side = "right" })
+	restore:button({
+		name = "restore everything",
+		callback = function()
+			local module = ctx.modules.skins
+			if module and type(module.restoreAll) == "function" then
+				module.restoreAll()
+				Window.notify("skins and cosmetics restored")
+			else
+				Window.notify("skin changer unavailable in this executor")
+			end
+		end,
+	})
+	restore:button({
+		name = "skin changer status",
+		callback = function()
+			local module = ctx.modules.skins
+			if module and type(module.status) == "function" then
+				Window.notify(module.status())
+			else
+				Window.notify("skin changer unavailable in this executor")
+			end
+		end,
+	})
+end
+
+local function buildSpoof(window)
+	local tab = window:tab({ name = "spoof" })
+
+	local identity = tab:section({ name = "identity" })
+	toggle(identity, "enabled", "spoof_enabled", "client-side only: other players never see this")
+	textbox(identity, "username", "spoof_username", "drawn on your overhead tag")
+	textbox(identity, "display name", "spoof_display")
+	dropdown(identity, "avatar", "spoof_avatar", { "none", "headless", "korblox", "neon", "shadow" }, "local appearance preset")
+	toggle(identity, "roblox plus", "spoof_plus", "adds a PLUS badge to the tag")
+	toggle(identity, "verified", "spoof_verified", "adds a verified check to the tag")
+
+	local actions = tab:section({ name = "actions", side = "right" })
+	actions:button({
+		name = "apply now",
+		callback = function()
+			local module = ctx.modules.spoof
+			if module and type(module.refresh) == "function" then
+				module.refresh(true)
+			end
+		end,
+	})
+	actions:button({
+		name = "reset avatar",
+		callback = function()
+			local module = ctx.modules.spoof
+			if module and type(module.reset) == "function" then
+				module.reset()
+			end
+		end,
+	})
+	actions:button({
+		name = "preview tag",
+		callback = function()
+			local module = ctx.modules.spoof
+			if module and type(module.preview) == "function" then
+				module.preview()
+			end
+		end,
+	})
 end
 
 local function buildConfig(window)
@@ -303,7 +433,13 @@ function Menu.Init()
 	buildVisuals(window)
 	buildPlayer(window)
 	buildWorld(window)
+	buildCosmetics(window)
+	buildSpoof(window)
 	buildConfig(window)
+end
+
+function Menu.isOpen()
+	return menuOpen
 end
 
 -- Edge-triggered on the physical press, not on the latched state, so one press

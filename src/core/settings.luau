@@ -50,8 +50,15 @@ local DEFAULTS = {
 	-- ragebot
 	rage_enabled = false,
 	rage_slot = "Primary",
-	rage_firerate = 0.1,
+	rage_firerate = 0.06,
+	rage_prediction = 0.12,
+	rage_maxdist = 1000,
+	rage_visible = false,
+	rage_target = "distance",
+	rage_aimpart = "head",
 	rage_desync = false,
+	rage_lock = true,
+	rage_hitchance = 100,
 	rage_stop_on_move = false,
 	rage_emote_enabled = false,
 	-- collision drop and world-part editing both destabilise the client's
@@ -79,6 +86,11 @@ local DEFAULTS = {
 	esp_maxdist = 1200,
 	esp_snapline = false,
 	esp_headdot = false,
+	esp_glow = true,
+	esp_gradient = true,
+	esp_pulse = true,
+	esp_offscreen = true,
+	esp_healthtext = true,
 	esp_color = Color3.fromRGB(226, 110, 148),
 	esp_fillcolor = Color3.fromRGB(226, 110, 148),
 	esp_snaplinecolor = Color3.fromRGB(226, 110, 148),
@@ -97,6 +109,17 @@ local DEFAULTS = {
 	world_fov_enabled = false,
 	world_fov = 90,
 	world_antiafk = false,
+
+	-- cosmetics / skin changer
+	skin_enabled = true,
+
+	-- spoof
+	spoof_enabled = false,
+	spoof_username = "roselith",
+	spoof_display = "roselith",
+	spoof_avatar = "none",
+	spoof_plus = true,
+	spoof_verified = true,
 }
 
 local store = {}

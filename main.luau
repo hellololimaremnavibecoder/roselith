@@ -19,9 +19,9 @@ local function env()
 	return shared or {}
 end
 
-local REPO = env().RoselithRepo or "hellololimaremnavibecoder/repo"
+local REPO = env().RoselithRepo or "hellololimaremnavibecoder/roselith"
 local BRANCH = env().RoselithBranch or nil
-local VERSION = "0.3.2"
+local VERSION = "0.4.0"
 local PLACEHOLDER = "owner/repo"
 
 -- Literal examples people paste instead of their real account. Matching these
@@ -70,6 +70,8 @@ local ORDER = {
 	"combat/ragebot",
 	"player/movement",
 	"player/misc",
+	"player/cosmetics",
+	"player/spoof",
 	"ui/window",
 	"ui/menu",
 }

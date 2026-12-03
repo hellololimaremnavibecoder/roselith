@@ -8,7 +8,7 @@ local ctx = ...
 
 local Ragebot = { __name = "ragebot" }
 
-local Runtime, Settings, Notify
+local Runtime, Settings, Notify, Targets
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -40,6 +40,7 @@ end
 
 local util, enumLibrary, fighterController, spectateController
 local cachedRemote
+local lastRemoteScan = 0
 local ready = false
 local lastResolve = 0
 
@@ -109,7 +110,49 @@ local function useItemRemote()
 	local replication = remotes and remotes:FindFirstChild("Replication")
 	local fighter = replication and replication:FindFirstChild("Fighter")
 	cachedRemote = fighter and fighter:FindFirstChild("UseItem") or nil
-	return cachedRemote
+	if cachedRemote then
+		return cachedRemote
+	end
+
+	if tick() - lastRemoteScan < 5 then
+		return nil
+	end
+	lastRemoteScan = tick()
+
+	-- Some Rivals builds move the remote between updates. One bounded scan is
+	-- cheaper than every shot silently failing because the hardcoded path moved.
+	local ok, descendants = pcall(function()
+		return ReplicatedStorage:GetDescendants()
+	end)
+	if ok and type(descendants) == "table" then
+		for _, instance in ipairs(descendants) do
+			if instance.Name == "UseItem" and instance:IsA("RemoteEvent") then
+				cachedRemote = instance
+				return cachedRemote
+			end
+		end
+	end
+	return nil
+end
+
+local function equippedItem()
+	local fighter = fighterController and fighterController.LocalFighter
+	if not fighter then
+		return nil
+	end
+	local item = fighter.EquippedItem
+	if item then
+		return item
+	end
+	if type(fighter.Get) == "function" then
+		local ok, value = pcall(function()
+			return fighter:Get("EquippedItem")
+		end)
+		if ok and value then
+			return value
+		end
+	end
+	return nil
 end
 
 --------------------------------------------------------------------------------
@@ -470,27 +513,65 @@ local function isEnemy(player)
 	return true
 end
 
+local lockedPlayer = nil
+local lockedUntil = 0
+
 local function closestTarget()
-	local myRoot = root
-	if not myRoot then
+	if not Targets or not root then
 		return nil
 	end
-	local bestPlayer, bestRoot, bestHead, bestDistance = nil, nil, nil, 500
-	for _, player in ipairs(Players:GetPlayers()) do
-		if isEnemy(player) then
-			local char = player.Character
-			local pRoot = char and char:FindFirstChild("HumanoidRootPart")
-			local pHead = char and char:FindFirstChild("Head")
-			local pHum = char and char:FindFirstChildWhichIsA("Humanoid")
-			if pRoot and pHead and pHum then
-				local distance = (myRoot.Position - pRoot.Position).Magnitude
-				if distance < bestDistance then
-					bestPlayer, bestRoot, bestHead, bestDistance = player, pRoot, pHead, distance
-				end
+
+	local part = Settings.text("rage_aimpart", "head")
+	local maxDistance = Settings.number("rage_maxdist", 1000)
+	local visibleOnly = Settings.bool("rage_visible")
+	local sortBy = Settings.text("rage_target", "distance")
+	if sortBy ~= "distance" and sortBy ~= "screen" then
+		sortBy = "distance"
+	end
+
+	local candidates = Targets.collect({
+		part = part,
+		teamCheck = false,
+		visibleOnly = visibleOnly,
+		maxDistance = maxDistance,
+		sortBy = sortBy,
+	})
+
+	local enemies = {}
+	for _, entry in ipairs(candidates) do
+		if isEnemy(entry.player) then
+			enemies[#enemies + 1] = entry
+		end
+	end
+	candidates = enemies
+	if #candidates == 0 then
+		return nil
+	end
+
+	-- Keep the same target for a moment. Constant re-picking at 20 Hz is what
+	-- makes a ragebot look like it is twitching between two players.
+	if Settings.bool("rage_lock") and lockedPlayer and tick() < lockedUntil then
+		for _, entry in ipairs(candidates) do
+			if entry.player == lockedPlayer then
+				return entry
 			end
 		end
 	end
-	return bestPlayer, bestRoot, bestHead
+
+	local best = candidates[1]
+	if Settings.text("rage_target", "distance") == "health" then
+		for _, entry in ipairs(candidates) do
+			local bestHealth = best.humanoid and best.humanoid.Health or math.huge
+			local entryHealth = entry.humanoid and entry.humanoid.Health or math.huge
+			if entryHealth < bestHealth then
+				best = entry
+			end
+		end
+	end
+
+	lockedPlayer = best.player
+	lockedUntil = tick() + 0.35
+	return best
 end
 
 --------------------------------------------------------------------------------
@@ -531,31 +612,33 @@ local function desyncTo(myRoot, targetCF)
 	restoreConnection = connection
 end
 
-local function fire(item, originCF, head)
+local function fire(item, originCF, aimPart)
 	local remote = useItemRemote()
-	if not remote or not item or not head then
+	if not remote or not item or not aimPart then
 		return
 	end
-	if not finiteVector(head.Position) or not finiteVector(originCF.Position) then
+	if not finiteVector(aimPart.Position) or not finiteVector(originCF.Position) then
 		return
 	end
 	if type(util) ~= "table" or type(util.EncodeCFrame) ~= "function" then
 		return
 	end
 
+	local prediction = Settings.number("rage_prediction", 0)
+	local velocity = Runtime.velocity(aimPart)
 	local jitter = Vector3.new(
-		(math.random() - 0.5) * 0.1,
-		(math.random() - 0.5) * 0.1,
-		(math.random() - 0.5) * 0.1
+		(math.random() - 0.5) * 0.02,
+		(math.random() - 0.5) * 0.02,
+		(math.random() - 0.5) * 0.02
 	)
-	local aimedPosition = head.Position + jitter
+	local aimedPosition = aimPart.Position + velocity * prediction + jitter
 	local originPosition = originCF.Position
-	if (originPosition - head.Position).Magnitude < 0.05 then
+	if (originPosition - aimPart.Position).Magnitude < 0.05 then
 		-- CFrame.lookAt with a zero-length direction produces NaNs, which put
 		-- the character at invalid coordinates. Nudge instead.
 		originPosition = originPosition + Vector3.new(0, 0.1, 0)
 	end
-	local aimCF = CFrame.lookAt(originPosition, head.Position)
+	local aimCF = CFrame.lookAt(originPosition, aimedPosition)
 
 	local key0 = string.char(0)
 	local key1 = string.char(1)
@@ -574,9 +657,9 @@ local function fire(item, originCF, head)
 	local cameraData = {}
 	cameraData[key1] = {
 		[key0] = util:EncodeCFrame(aimCF),
-		[key1] = util:EncodeCFrame(head.CFrame),
-		[key2] = head,
-		[key3] = util:EncodeCFrame(head.CFrame:ToObjectSpace(CFrame.new(aimedPosition))),
+		[key1] = util:EncodeCFrame(aimPart.CFrame),
+		[key2] = aimPart,
+		[key3] = util:EncodeCFrame(aimPart.CFrame:ToObjectSpace(CFrame.new(aimedPosition))),
 	}
 
 	pcall(function()
@@ -646,19 +729,18 @@ local function onHeartbeat()
 
 	updateDeflection()
 
-	local targetPlayer, targetRoot, targetHead = closestTarget()
-	if not targetPlayer or not targetRoot or not targetHead then
+	local entry = closestTarget()
+	if not entry then
 		return
 	end
 
-	local targetHumanoid = targetPlayer.Character and targetPlayer.Character:FindFirstChildWhichIsA("Humanoid")
-	if not targetHumanoid or targetHumanoid.Health <= 0 or deflecting[targetPlayer] then
+	if not entry.humanoid or entry.humanoid.Health <= 0 or deflecting[entry.player] then
 		return
 	end
 	if not fighterController.LocalFighter then
 		return
 	end
-	local item = fighterController.LocalFighter.EquippedItem
+	local item = equippedItem()
 	if not item then
 		return
 	end
@@ -669,36 +751,43 @@ local function onHeartbeat()
 	if tick() - lastFire < fireRate then
 		return
 	end
-	lastFire = tick()
 
-	if not finiteVector(targetRoot.Position) or not finiteVector(targetHead.Position) then
+	local chance = Settings.number("rage_hitchance", 100)
+	if chance < 100 and math.random() * 100 > chance then
 		return
 	end
+
+	local aimPart = entry.part or entry.root
+	if not aimPart or not finiteVector(aimPart.Position) or not finiteVector(entry.root.Position) then
+		return
+	end
+	lastFire = tick()
 
 	local targetPosition
 	if Settings.bool("rage_desync") then
 		-- Fixed, predictable spot: a hair above the target's root, never a
 		-- random radius, never a random height, never below the target.
-		targetPosition = targetRoot.Position + Vector3.new(0, 1, 0)
-		if (targetPosition - targetHead.Position).Magnitude < 0.5 then
+		targetPosition = entry.root.Position + Vector3.new(0, 1, 0)
+		if (targetPosition - aimPart.Position).Magnitude < 0.5 then
 			targetPosition = targetPosition + Vector3.new(0, 0.5, 0)
 		end
 	end
 
-	local desyncCF
+	local originCF
 	if targetPosition then
 		-- Opt-in and risky: this moves your root for one frame, which some
 		-- servers read as a position desync.
-		desyncCF = CFrame.lookAt(targetPosition, targetHead.Position) * CFrame.Angles(math.rad(180), 0, 0)
+		local desyncCF = CFrame.lookAt(targetPosition, aimPart.Position) * CFrame.Angles(math.rad(180), 0, 0)
 		desyncTo(root, desyncCF)
+		originCF = desyncCF
 	else
 		-- Default path: fire from the real camera and never write a CFrame.
 		-- Same result, no teleport, nothing for position validation to flag.
 		local camera = Runtime and Runtime.camera()
-		desyncCF = camera and camera.CFrame or root.CFrame
+		originCF = camera and camera.CFrame or root.CFrame
 	end
 
-	pcall(fire, item, desyncCF, targetHead)
+	pcall(fire, item, originCF, aimPart)
 end
 
 --------------------------------------------------------------------------------
@@ -709,6 +798,7 @@ function Ragebot.Init()
 	Runtime = ctx.modules.runtime
 	Settings = ctx.modules.settings
 	Notify = ctx.modules.notify
+	Targets = ctx.modules.targets
 
 	running = true
 
