@@ -8,7 +8,7 @@
 	GitHub URLs do not carry credentials.
 
 	Overrides, handy while testing:
-		getgenv().RoselithRepo = "someone/roselith"
+		getgenv().RoselithRepo = "hellololimaremnavibecoder/roselith"
 		getgenv().RoselithBranch = "dev"
 ]]
 
