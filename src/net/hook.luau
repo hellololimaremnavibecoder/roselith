@@ -14,6 +14,7 @@ Hook.installed = false
 
 local originalNamecall = nil
 local gameMeta = nil
+local hookedVia = nil
 
 local function firstFunction(...)
 	for _, candidate in ipairs({ ... }) do
@@ -59,11 +60,6 @@ function Hook.install()
 		return false, reason
 	end
 
-	local setReadonly = firstFunction(setreadonly, setreadonly_)
-	if not setReadonly then
-		return false, "executor cannot toggle metatable readonly"
-	end
-
 	local checkcallerFn = firstFunction(checkcaller)
 	if not checkcallerFn then
 		return false, "executor has no checkcaller"
@@ -81,12 +77,7 @@ function Hook.install()
 	gameMeta = mt
 	originalNamecall = mt.__namecall
 
-	local unlocked = pcall(setReadonly, mt, false)
-	if not unlocked then
-		return false, "metatable stayed readonly"
-	end
-
-	mt.__namecall = newcclosureFn(function(self, ...)
+	local function dispatch(self, ...)
 		if checkcallerFn() then
 			return originalNamecall(self, ...)
 		end
@@ -102,17 +93,53 @@ function Hook.install()
 		end
 
 		return originalNamecall(self, ...)
-	end)
+	end
+
+	-- hookmetamethod is the executor-supported path and is far less likely to
+	-- take the client down than editing the metatable by hand.
+	local hookMeta = firstFunction(hookmetamethod)
+	if hookMeta then
+		local ok, previous = pcall(hookMeta, game, "__namecall", newcclosureFn(dispatch))
+		if ok and type(previous) == "function" then
+			originalNamecall = previous
+			hookedVia = "hookmetamethod"
+			Hook.installed = true
+			Hook.available = true
+			return true
+		end
+	end
+
+	local setReadonly = firstFunction(setreadonly, setreadonly_)
+	if not setReadonly then
+		return false, "executor cannot toggle metatable readonly"
+	end
+
+	local unlocked = pcall(setReadonly, mt, false)
+	if not unlocked then
+		return false, "metatable stayed readonly"
+	end
+
+	mt.__namecall = newcclosureFn(dispatch)
 
 	pcall(setReadonly, mt, true)
 
+	hookedVia = "setreadonly"
 	Hook.installed = true
 	Hook.available = true
 	return true
 end
 
 function Hook.uninstall()
-	if Hook.installed and gameMeta and originalNamecall then
+	if not Hook.installed then
+		return
+	end
+
+	if hookedVia == "hookmetamethod" and originalNamecall then
+		local hookMeta = firstFunction(hookmetamethod)
+		if hookMeta then
+			pcall(hookMeta, game, "__namecall", originalNamecall)
+		end
+	elseif gameMeta and originalNamecall then
 		local setReadonly = firstFunction(setreadonly, setreadonly_)
 		if setReadonly then
 			pcall(setReadonly, gameMeta, false)
@@ -122,8 +149,10 @@ function Hook.uninstall()
 			pcall(setReadonly, gameMeta, true)
 		end
 	end
+
 	Hook.installed = false
 	Hook.available = false
+	hookedVia = nil
 	originalNamecall = nil
 	gameMeta = nil
 end

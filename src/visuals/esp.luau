@@ -12,8 +12,11 @@ local gui = nil
 local bundles = {}      -- [player] = element bundle
 local highlights = {}   -- [character] = Highlight
 
-local BOX_PADDING = 6
-local HEAD_DOT_SIZE = 6
+local BOX_PADDING = 8
+local HEAD_DOT_SIZE = 5
+local CORNER_LENGTH = 8
+local CORNER_THICKNESS = 2
+local ACCENT = Color3.fromRGB(226, 110, 148)
 
 --------------------------------------------------------------------------------
 -- construction
@@ -84,7 +87,7 @@ local function buildBundle()
 
 	local fill = newInstance("Frame", {
 		Name = "fill",
-		BackgroundColor3 = Color3.fromRGB(124, 227, 198),
+		BackgroundColor3 = ACCENT,
 		BackgroundTransparency = 0.85,
 		BorderSizePixel = 0,
 		Parent = group,
@@ -97,34 +100,50 @@ local function buildBundle()
 		Parent = group,
 	})
 	local stroke = newInstance("UIStroke", {
-		Color = Color3.fromRGB(124, 227, 198),
+		Color = ACCENT,
 		Thickness = 1,
+		Transparency = 0.15,
 		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		Parent = box,
 	})
 
+	-- Eight little bars make the corner brackets. Cheap, and far easier to read
+	-- at distance than a plain 1px rectangle.
+	local corners = {}
+	for index = 1, 8 do
+		corners[index] = newInstance("Frame", {
+			Name = "corner",
+			BackgroundColor3 = ACCENT,
+			BorderSizePixel = 0,
+			Parent = group,
+		})
+	end
+
 	local healthBack = newInstance("Frame", {
 		Name = "healthBack",
-		BackgroundColor3 = Color3.fromRGB(20, 20, 20),
-		BackgroundTransparency = 0.35,
+		BackgroundColor3 = Color3.fromRGB(10, 10, 12),
+		BackgroundTransparency = 0.15,
 		BorderSizePixel = 0,
 		Parent = group,
 	})
+	newInstance("UICorner", { CornerRadius = UDim.new(1, 0), Parent = healthBack })
 
 	local healthFill = newInstance("Frame", {
 		Name = "healthFill",
-		BackgroundColor3 = Color3.fromRGB(124, 227, 198),
+		BackgroundColor3 = ACCENT,
 		BorderSizePixel = 0,
 		Parent = healthBack,
 	})
+	newInstance("UICorner", { CornerRadius = UDim.new(1, 0), Parent = healthFill })
 
 	local nameLabel = newInstance("TextLabel", {
 		Name = "name",
 		BackgroundTransparency = 1,
-		Font = Enum.Font.GothamMedium,
+		Font = Enum.Font.GothamBold,
 		TextSize = 13,
-		TextColor3 = Color3.fromRGB(240, 240, 240),
-		TextStrokeTransparency = 0.4,
+		TextColor3 = Color3.fromRGB(245, 245, 247),
+		TextStrokeColor3 = Color3.fromRGB(0, 0, 0),
+		TextStrokeTransparency = 0.15,
 		TextXAlignment = Enum.TextXAlignment.Center,
 		Parent = group,
 	})
@@ -132,10 +151,11 @@ local function buildBundle()
 	local distanceLabel = newInstance("TextLabel", {
 		Name = "distance",
 		BackgroundTransparency = 1,
-		Font = Enum.Font.Gotham,
+		Font = Enum.Font.GothamMedium,
 		TextSize = 12,
-		TextColor3 = Color3.fromRGB(200, 200, 200),
-		TextStrokeTransparency = 0.4,
+		TextColor3 = Color3.fromRGB(232, 190, 205),
+		TextStrokeColor3 = Color3.fromRGB(0, 0, 0),
+		TextStrokeTransparency = 0.15,
 		TextXAlignment = Enum.TextXAlignment.Center,
 		Parent = group,
 	})
@@ -145,15 +165,16 @@ local function buildBundle()
 		BackgroundTransparency = 1,
 		Font = Enum.Font.Gotham,
 		TextSize = 11,
-		TextColor3 = Color3.fromRGB(170, 170, 170),
-		TextStrokeTransparency = 0.4,
+		TextColor3 = Color3.fromRGB(200, 200, 204),
+		TextStrokeColor3 = Color3.fromRGB(0, 0, 0),
+		TextStrokeTransparency = 0.15,
 		TextXAlignment = Enum.TextXAlignment.Center,
 		Parent = group,
 	})
 
 	local headDot = newInstance("Frame", {
 		Name = "headDot",
-		BackgroundColor3 = Color3.fromRGB(124, 227, 198),
+		BackgroundColor3 = ACCENT,
 		BorderSizePixel = 0,
 		Parent = group,
 	})
@@ -161,7 +182,8 @@ local function buildBundle()
 
 	local snapLine = newInstance("Frame", {
 		Name = "snapLine",
-		BackgroundColor3 = Color3.fromRGB(124, 227, 198),
+		AnchorPoint = Vector2.new(0, 0.5),
+		BackgroundColor3 = ACCENT,
 		BackgroundTransparency = 0.35,
 		BorderSizePixel = 0,
 		Parent = group,
@@ -171,6 +193,7 @@ local function buildBundle()
 		group = group,
 		box = box,
 		stroke = stroke,
+		corners = corners,
 		fill = fill,
 		healthBack = healthBack,
 		healthFill = healthFill,
@@ -198,7 +221,7 @@ local function applyHighlight(entry, colour)
 		highlights[character] = highlight
 	end
 	highlight.FillColor = colour
-	highlight.FillTransparency = 0.55
+	highlight.FillTransparency = 0.62
 	highlight.OutlineColor = colour
 	highlight.OutlineTransparency = 0
 	if Settings.bool("esp_walls") then
@@ -260,7 +283,7 @@ local function updateBundle(entry, rect, cameraPosition)
 	bundle.stroke.Color = colour
 	bundle.headDot.BackgroundColor3 = colour
 	bundle.snapLine.BackgroundColor3 = Settings.color("esp_snaplinecolor")
-	bundle.weaponLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+	bundle.weaponLabel.TextColor3 = Color3.fromRGB(200, 200, 204)
 
 	bundle.group.Visible = true
 
@@ -269,19 +292,45 @@ local function updateBundle(entry, rect, cameraPosition)
 	local width = rect.width + BOX_PADDING * 2
 	local height = rect.height + BOX_PADDING * 2
 
+	local boxVisible = Settings.bool("esp_box")
 	bundle.box.Position = UDim2.fromOffset(x, y)
 	bundle.box.Size = UDim2.fromOffset(width, height)
-	bundle.box.Visible = Settings.bool("esp_box")
+	bundle.box.Visible = boxVisible
+
+	local corners = bundle.corners
+	if boxVisible then
+		corners[1].Position = UDim2.fromOffset(x, y)
+		corners[1].Size = UDim2.fromOffset(CORNER_LENGTH, CORNER_THICKNESS)
+		corners[2].Position = UDim2.fromOffset(x, y)
+		corners[2].Size = UDim2.fromOffset(CORNER_THICKNESS, CORNER_LENGTH)
+		corners[3].Position = UDim2.fromOffset(x + width - CORNER_LENGTH, y)
+		corners[3].Size = UDim2.fromOffset(CORNER_LENGTH, CORNER_THICKNESS)
+		corners[4].Position = UDim2.fromOffset(x + width - CORNER_THICKNESS, y)
+		corners[4].Size = UDim2.fromOffset(CORNER_THICKNESS, CORNER_LENGTH)
+		corners[5].Position = UDim2.fromOffset(x, y + height - CORNER_THICKNESS)
+		corners[5].Size = UDim2.fromOffset(CORNER_LENGTH, CORNER_THICKNESS)
+		corners[6].Position = UDim2.fromOffset(x, y + height - CORNER_LENGTH)
+		corners[6].Size = UDim2.fromOffset(CORNER_THICKNESS, CORNER_LENGTH)
+		corners[7].Position = UDim2.fromOffset(x + width - CORNER_LENGTH, y + height - CORNER_THICKNESS)
+		corners[7].Size = UDim2.fromOffset(CORNER_LENGTH, CORNER_THICKNESS)
+		corners[8].Position = UDim2.fromOffset(x + width - CORNER_THICKNESS, y + height - CORNER_LENGTH)
+		corners[8].Size = UDim2.fromOffset(CORNER_THICKNESS, CORNER_LENGTH)
+	end
+	for _, corner in ipairs(corners) do
+		corner.Visible = boxVisible
+		corner.BackgroundColor3 = colour
+	end
 
 	bundle.fill.Position = UDim2.fromOffset(x, y)
 	bundle.fill.Size = UDim2.fromOffset(width, height)
 	bundle.fill.Visible = Settings.bool("esp_fill")
 	if bundle.fill.Visible then
 		bundle.fill.BackgroundColor3 = Settings.color("esp_fillcolor")
-		bundle.fill.BackgroundTransparency = 1 - Settings.transparency("esp_fillcolor") - 0.65
-		if bundle.fill.BackgroundTransparency < 0.2 then
-			bundle.fill.BackgroundTransparency = 0.2
-		end
+		bundle.fill.BackgroundTransparency = math.clamp(
+			0.65 + 0.3 * Settings.transparency("esp_fillcolor"),
+			0.2,
+			0.97
+		)
 	end
 
 	local humanoid = entry.humanoid
@@ -290,18 +339,14 @@ local function updateBundle(entry, rect, cameraPosition)
 		healthPercent = math.clamp(humanoid.Health / humanoid.MaxHealth, 0, 1)
 	end
 
-	local barWidth = 3
+	local barWidth = 4
 	bundle.healthBack.Visible = Settings.bool("esp_health")
 	if bundle.healthBack.Visible then
-		bundle.healthBack.Position = UDim2.fromOffset(x - barWidth - 3, y)
+		bundle.healthBack.Position = UDim2.fromOffset(x - barWidth - 4, y)
 		bundle.healthBack.Size = UDim2.fromOffset(barWidth, height)
 		bundle.healthFill.Size = UDim2.fromScale(1, healthPercent)
 		bundle.healthFill.Position = UDim2.fromScale(0, 1 - healthPercent)
-		bundle.healthFill.BackgroundColor3 = Color3.fromRGB(
-			math.floor(255 - 155 * healthPercent),
-			math.floor(80 + 175 * healthPercent),
-			90
-		)
+		bundle.healthFill.BackgroundColor3 = Color3.fromHSV(0.33 * healthPercent, 0.75, 1)
 	end
 
 	bundle.nameLabel.Visible = Settings.bool("esp_name")
@@ -333,12 +378,13 @@ local function updateBundle(entry, rect, cameraPosition)
 
 	local head = entry.character:FindFirstChild("Head")
 	local headScreen = nil
+	local headOnScreen = false
 	if head and head:IsA("BasePart") then
-		headScreen = Runtime.worldToScreen(head.Position)
+		headScreen, headOnScreen = Runtime.worldToScreen(head.Position)
 	end
 
 	bundle.headDot.Visible = false
-	if Settings.bool("esp_headdot") and headScreen then
+	if Settings.bool("esp_headdot") and headScreen and headOnScreen then
 		bundle.headDot.Visible = true
 		bundle.headDot.Size = UDim2.fromOffset(HEAD_DOT_SIZE, HEAD_DOT_SIZE)
 		bundle.headDot.Position = UDim2.fromOffset(headScreen.X - HEAD_DOT_SIZE / 2, headScreen.Y - HEAD_DOT_SIZE / 2)
@@ -406,7 +452,7 @@ function ESP.Update()
 		end
 
 		if wantChams then
-			local colour = entry.friendly and Color3.fromRGB(110, 180, 250) or Settings.color("esp_color")
+			local colour = entry.friendly and Color3.fromRGB(120, 160, 220) or Settings.color("esp_color")
 			applyHighlight(entry, colour)
 		end
 	end

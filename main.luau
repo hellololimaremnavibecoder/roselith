@@ -19,9 +19,10 @@ local function env()
 	return shared or {}
 end
 
-local REPO = env().RoselithRepo or "hellololimaremnavibecoder/roselith"
-local BRANCH = env().RoselithBranch or "main"
-local VERSION = "0.3.0"
+local REPO = env().RoselithRepo or "owner/repo"
+local BRANCH = env().RoselithBranch or nil
+local VERSION = "0.3.1"
+local PLACEHOLDER = "owner/repo"
 
 -- re-executing the loadstring should replace the old instance, not stack on it
 local previous = env().Roselith
@@ -29,7 +30,7 @@ if type(previous) == "table" and type(previous.unload) == "function" then
 	pcall(previous.unload)
 end
 
-local BASE = string.format("https://raw.githubusercontent.com/%s/%s/src/", REPO, BRANCH)
+local BASE = ""
 
 -- load order == dependency order; Init() is called in this same order
 local ORDER = {
@@ -38,7 +39,6 @@ local ORDER = {
 	"core/keybinds",
 	"core/config",
 	"core/notify",
-	"net/hook",
 	"visuals/esp",
 	"combat/targets",
 	"combat/aimbot",
@@ -56,9 +56,70 @@ local reports = {}
 
 local function report(message)
 	reports[#reports + 1] = message
+	local line = "[roselith] " .. tostring(message)
+	-- print as well as warn: several executors hide warn output
 	if type(warn) == "function" then
-		warn("[roselith] " .. tostring(message))
+		warn(line)
 	end
+	if type(print) == "function" then
+		print(line)
+	end
+end
+
+-- When nothing loads there is no UI to notify, so the failure is invisible and
+-- looks like "the script did nothing". Draw it on screen instead.
+local function showFailure(headline, detail)
+	report(headline)
+	print("[roselith] " .. tostring(detail or ""))
+
+	local ok = pcall(function()
+		local gui = Instance.new("ScreenGui")
+		gui.Name = "RoselithLoader"
+		gui.IgnoreGuiInset = true
+		gui.ResetOnSpawn = false
+		gui.DisplayOrder = 10000
+		gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+		local frame = Instance.new("Frame")
+		frame.Size = UDim2.fromOffset(600, 150)
+		frame.Position = UDim2.fromOffset(24, 24)
+		frame.BackgroundColor3 = Color3.fromRGB(18, 10, 14)
+		frame.BackgroundTransparency = 0.05
+		frame.BorderSizePixel = 0
+		frame.Parent = gui
+
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.new(1, -24, 1, -24)
+		label.Position = UDim2.fromOffset(12, 12)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.Code
+		label.TextSize = 14
+		label.TextWrapped = true
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.TextYAlignment = Enum.TextYAlignment.Top
+		label.TextColor3 = Color3.fromRGB(226, 110, 148)
+		label.Text = "roselith  " .. VERSION .. "\n\n" .. tostring(headline) .. "\n\n" .. tostring(detail or "")
+		label.Parent = frame
+
+		local parented = pcall(function()
+			gui.Parent = game:GetService("CoreGui")
+		end)
+		if not parented or not gui.Parent then
+			local player = game:GetService("Players").LocalPlayer
+			local playerGui = player and player:FindFirstChildOfClass("PlayerGui")
+			if playerGui then
+				gui.Parent = playerGui
+			end
+		end
+	end)
+	if not ok then
+		print("[roselith] could not draw the failure notice")
+	end
+end
+
+-- The repo may use main or master. Try both once, before fetching 17 modules.
+local function rawUrl(repo, branch, path)
+	return string.format("https://raw.githubusercontent.com/%s/%s/%s", repo, branch, path)
 end
 
 --------------------------------------------------------------------------------
@@ -105,7 +166,7 @@ if type(compile) ~= "function" and type(getfenv) == "function" then
 end
 
 if type(compile) ~= "function" then
-	report("executor has no loadstring")
+	showFailure("this executor has no loadstring", "roselith compiles every module from source, so it cannot run here")
 	return
 end
 
@@ -116,8 +177,49 @@ end
 local modules = {}
 local loadedOrder = {}
 
-if REPO == "owner/repo" then
-	report("edit main.luau and set REPO to your github owner/name, or set getgenv().RoselithRepo")
+if REPO == PLACEHOLDER or REPO == "" then
+	showFailure(
+		"the repo is still \"" .. PLACEHOLDER .. "\"",
+		"edit main.luau and change\n"
+			.. "  local REPO = \"" .. PLACEHOLDER .. "\"\nto\n"
+			.. "  local REPO = \"yourname/roselith\"\n\n"
+			.. "or, if you paste this file into the executor, run this first:\n"
+			.. "  getgenv().RoselithRepo = \"yourname/roselith\""
+	)
+	return
+end
+
+-- Pick a branch that actually serves src/core/runtime.luau. Most repos use
+-- main, older ones use master, and a private repo answers 404 either way.
+local branches = BRANCH and { BRANCH } or { "main", "master" }
+local probed = nil
+for _, branch in ipairs(branches) do
+	local source = fetch(rawUrl(REPO, branch, "src/core/runtime.luau"))
+	if source then
+		BRANCH = branch
+		BASE = string.format("https://raw.githubusercontent.com/%s/%s/src/", REPO, branch)
+		probed = source
+		break
+	end
+end
+
+if not probed then
+	local tried = {}
+	for _, branch in ipairs(branches) do
+		tried[#tried + 1] = rawUrl(REPO, branch, "src/core/runtime.luau")
+	end
+	showFailure(
+		"could not download src/core/runtime.luau from " .. REPO,
+		"tried:\n  " .. table.concat(tried, "\n  ") .. "\n\n"
+			.. "check these, in order:\n"
+			.. "  1. the repo is PUBLIC (raw links do not carry your login)\n"
+			.. "  2. main.luau is at the repo root\n"
+			.. "  3. the folder is src/ at the repo root\n"
+			.. "     -> owner/roselith/src/core/runtime.luau\n"
+			.. "     not owner/roselith/roselith/src/... and not src/src/...\n"
+			.. "  4. you edited the same main.luau you are executing\n"
+			.. "     (a local copy or an old raw link still has the placeholder)"
+	)
 	return
 end
 
@@ -129,7 +231,12 @@ local ctx = {
 }
 
 for _, relative in ipairs(ORDER) do
-	local source = fetch(BASE .. relative .. ".luau")
+	local source
+	if relative == "core/runtime" then
+		source = probed
+	else
+		source = fetch(BASE .. relative .. ".luau")
+	end
 	if not source then
 		report("missing " .. relative)
 	else
@@ -148,6 +255,26 @@ for _, relative in ipairs(ORDER) do
 			end
 		end
 	end
+end
+
+if #loadedOrder == 0 then
+	showFailure("nothing loaded from " .. REPO .. "@" .. BRANCH, table.concat(reports, "\n"))
+	return
+end
+
+if not modules.window or not modules.menu then
+	local missing = {}
+	for _, line in ipairs(reports) do
+		if string.find(line, "missing", 1, true) or string.find(line, "compile failed", 1, true) then
+			missing[#missing + 1] = line
+		end
+	end
+	showFailure(
+		"loaded " .. #loadedOrder .. " modules but no menu (" .. REPO .. "@" .. BRANCH .. ")",
+		(#missing > 0 and table.concat(missing, "\n"))
+			or "src/ui/window.luau or src/ui/menu.luau did not return a module"
+	)
+	return
 end
 
 for _, name in ipairs(loadedOrder) do

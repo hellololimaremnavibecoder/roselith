@@ -33,6 +33,7 @@ local DEFAULTS = {
 	silent_visible = false,
 	silent_chance = 100,
 	silent_spread = 0,
+	silent_delay = 0.08,
 
 	-- triggerbot
 	trigger_enabled = false,
@@ -49,12 +50,14 @@ local DEFAULTS = {
 	-- ragebot
 	rage_enabled = false,
 	rage_slot = "Primary",
-	rage_firerate = 0.05,
+	rage_firerate = 0.1,
 	rage_desync = false,
 	rage_stop_on_move = false,
 	rage_emote_enabled = false,
-	rage_invisible = true,
-	rage_antihazard = true,
+	-- collision drop and world-part editing both destabilise the client's
+	-- physics; they are opt-in now instead of on by default.
+	rage_invisible = false,
+	rage_antihazard = false,
 	rage_emote = "83194012641579",
 	rage_emote_speed = 1,
 	rage_weight = 1,

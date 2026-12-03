@@ -1,29 +1,91 @@
 -- Roselith :: silent aim
--- Redirects the game's own raycasts toward a candidate inside a degree-based
--- FOV cone. Nothing moves on screen: the shot leaves at a different angle,
--- which is what makes it invisible in first person.
+-- Remote based. The old build replaced the game's __namecall metamethod so it
+-- could rewrite every raycast the engine made. That wrapper put a Lua call in
+-- front of every method the client invoked (thousands per second) and was what
+-- froze and crashed Rivals. This version never touches a metatable: it asks the
+-- game's own UseItem remote to send one shot at the target, exactly like the
+-- ragebot, and only while you are already firing.
 
 local ctx = ...
 
 local Silent = { __name = "silent" }
 
-local Runtime, Settings, Targets, Hook
+local Runtime, Settings, Targets
 
-local state = {
-	position = nil,
-	origin = nil,
-	reason = nil,
-}
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local METHODS = { "Raycast", "FindPartOnRay", "FindPartOnRayWithIgnoreList", "FindPartOnRayWithWhitelist" }
+local localPlayer = Players.LocalPlayer
 
-local pack = table.pack or function(...)
-	return { n = select("#", ...), ... }
-end
+local util, enumLibrary, fighterController
+local cachedRemote
+local ready = false
+local lastResolve = 0
+local lastFire = 0
+
+local DEFAULT_INTERVAL = 0.08
+-- If the crosshair is already this close to the target the game's own shot
+-- lands; sending another one just doubles the remote traffic.
+local ALREADY_ON_TARGET = 1.0
 
 --------------------------------------------------------------------------------
 -- helpers
 --------------------------------------------------------------------------------
+
+local function finite(vector)
+	if typeof(vector) ~= "Vector3" then
+		return false
+	end
+	return vector.X == vector.X
+		and vector.Y == vector.Y
+		and vector.Z == vector.Z
+		and math.abs(vector.X) < 1e6
+		and math.abs(vector.Y) < 1e6
+		and math.abs(vector.Z) < 1e6
+end
+
+local function requireModule(parent, name)
+	if not parent then
+		return nil
+	end
+	local module = parent:FindFirstChild(name)
+	if not module then
+		return nil
+	end
+	local ok, result = pcall(require, module)
+	if ok then
+		return result
+	end
+	return nil
+end
+
+local function resolve()
+	local modules = ReplicatedStorage:FindFirstChild("Modules")
+	if modules then
+		util = util or requireModule(modules, "Utility")
+		enumLibrary = enumLibrary or requireModule(modules, "EnumLibrary")
+	end
+
+	local scripts = localPlayer:FindFirstChild("PlayerScripts")
+	local controllers = scripts and scripts:FindFirstChild("Controllers")
+	if controllers then
+		fighterController = fighterController or requireModule(controllers, "FighterController")
+	end
+
+	ready = util ~= nil and enumLibrary ~= nil and fighterController ~= nil
+	return ready
+end
+
+local function useItemRemote()
+	if cachedRemote and cachedRemote.Parent then
+		return cachedRemote
+	end
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local replication = remotes and remotes:FindFirstChild("Replication")
+	local fighter = replication and replication:FindFirstChild("Fighter")
+	cachedRemote = fighter and fighter:FindFirstChild("UseItem") or nil
+	return cachedRemote
+end
 
 local function activationHeld()
 	if not Settings.bool("silent_enabled") then
@@ -66,144 +128,134 @@ local function spreadPoint(position, origin)
 	return position + offset.Unit * (math.random() * radius)
 end
 
-local function redirect(origin, direction, maxAngle)
-	if not state.position then
-		return nil
-	end
-	local delta = state.position - origin
-	if delta.Magnitude < 0.1 then
-		return nil
-	end
-	if Runtime.angleBetween(direction, delta) > maxAngle then
-		return nil
-	end
-	local point = spreadPoint(state.position, origin)
-	local redirected = point - origin
-	if redirected.Magnitude < 0.01 then
-		return nil
-	end
-	return redirected.Unit * direction.Magnitude
-end
-
 --------------------------------------------------------------------------------
--- namecall handlers
+-- firing
 --------------------------------------------------------------------------------
 
-local function raycastHandler(_, ...)
-	if not activationHeld() or not chancePass() then
-		return nil
+local function shoot(entry, origin)
+	local remote = useItemRemote()
+	local item = fighterController
+		and fighterController.LocalFighter
+		and fighterController.LocalFighter.EquippedItem
+	if not remote or not item or not entry.part then
+		return
 	end
-	local args = pack(...)
-	local origin = args[1]
-	local direction = args[2]
-	if typeof(origin) ~= "Vector3" or typeof(direction) ~= "Vector3" then
-		return nil
+	if type(item.Get) ~= "function" then
+		return
 	end
-	local redirected = redirect(origin, direction, Settings.number("silent_fov", 12))
-	if not redirected then
-		return nil
+	if not finite(origin) or not finite(entry.part.Position) then
+		return
 	end
-	args[2] = redirected
-	return args
-end
 
-local function rayObjectHandler(_, ...)
-	if not activationHeld() or not chancePass() then
-		return nil
+	local point = spreadPoint(entry.part.Position, origin)
+	if not finite(point) then
+		return
 	end
-	local args = pack(...)
-	local ray = args[1]
-	if typeof(ray) ~= "Ray" then
-		return nil
+	if (point - origin).Magnitude < 0.5 then
+		return
 	end
-	local redirected = redirect(ray.Origin, ray.Direction, Settings.number("silent_fov", 12))
-	if not redirected then
-		return nil
+	local aimCF = CFrame.lookAt(origin, point)
+
+	local key0 = string.char(0)
+	local key1 = string.char(1)
+	local key2 = string.char(2)
+	local key3 = string.char(3)
+
+	local objectId
+	local enumOk, startShooting = pcall(function()
+		objectId = item:Get("ObjectID")
+		return enumLibrary:ToEnum("StartShooting")
+	end)
+	if not enumOk or objectId == nil or startShooting == nil then
+		return
 	end
-	args[1] = Ray.new(ray.Origin, redirected)
-	return args
+
+	local cameraData = {}
+	cameraData[key1] = {
+		[key0] = util:EncodeCFrame(aimCF),
+		[key1] = util:EncodeCFrame(entry.part.CFrame),
+		[key2] = entry.part,
+		[key3] = util:EncodeCFrame(entry.part.CFrame:ToObjectSpace(CFrame.new(point))),
+	}
+
+	pcall(function()
+		remote:FireServer(objectId, startShooting, cameraData, nil)
+	end)
 end
 
 --------------------------------------------------------------------------------
 -- lifecycle
 --------------------------------------------------------------------------------
 
-local function refreshTarget()
-	if not Settings.bool("silent_enabled") then
-		state.position = nil
-		return
-	end
-	local camera = Runtime.camera()
-	if not camera then
-		state.position = nil
-		return
-	end
-	local origin = camera.CFrame.Position
-	local entry = Targets.bestForRay(origin, camera.CFrame.LookVector, Settings.number("silent_fov", 12), {
-		part = Settings.text("silent_part", "head"),
-		visibleOnly = Settings.bool("silent_visible"),
-	})
-	state.origin = origin
-	state.position = entry and entry.position or nil
-end
-
--- The namecall hook is the riskiest thing this project does: it edits the game
--- metatable and replaces __namecall, which some titles treat as tampering and
--- which some executors handle badly. Installing it on inject for a feature that
--- is switched off was crashing clients, so it is now bound to the toggle.
-local hooked = false
-
-local function engage()
-	if hooked or not Hook then
-		return
-	end
-	local ok, reason = Hook.install()
-	if not ok then
-		state.reason = reason
-		ctx.report("silent aim unavailable: " .. tostring(reason))
-		return
-	end
-	Hook.register("Raycast", raycastHandler)
-	Hook.register("FindPartOnRay", rayObjectHandler)
-	Hook.register("FindPartOnRayWithIgnoreList", rayObjectHandler)
-	Hook.register("FindPartOnRayWithWhitelist", rayObjectHandler)
-	hooked = true
-end
-
-local function disengage()
-	if not hooked or not Hook then
-		return
-	end
-	for _, method in ipairs(METHODS) do
-		Hook.unregister(method)
-	end
-	Hook.uninstall()
-	hooked = false
-end
-
 function Silent.Init()
 	Runtime = ctx.modules.runtime
 	Settings = ctx.modules.settings
 	Targets = ctx.modules.targets
-	Hook = ctx.modules.hook
 end
 
 function Silent.Update()
-	if not Settings or not Targets then
+	if not Settings or not Targets or not Runtime then
 		return
 	end
-	local enabled = Settings.bool("silent_enabled")
-	if enabled and not hooked then
-		engage()
-	elseif not enabled and hooked then
-		disengage()
+	if not Settings.bool("silent_enabled") then
+		return
 	end
-	refreshTarget()
+	if not ready and tick() - lastResolve > 1 then
+		lastResolve = tick()
+		resolve()
+	end
+	if not ready then
+		return
+	end
+	if not activationHeld() then
+		return
+	end
+
+	local interval = Settings.number("silent_delay", DEFAULT_INTERVAL)
+	if interval < 0.03 then
+		interval = 0.03
+	end
+	if tick() - lastFire < interval then
+		return
+	end
+
+	local camera = Runtime.camera()
+	if not camera then
+		return
+	end
+	local origin = camera.CFrame.Position
+	local direction = camera.CFrame.LookVector
+	if not finite(origin) or not finite(direction) then
+		return
+	end
+
+	local entry = Targets.bestForRay(origin, direction, Settings.number("silent_fov", 12), {
+		part = Settings.text("silent_part", "head"),
+		visibleOnly = Settings.bool("silent_visible"),
+		teamCheck = true,
+	})
+	if not entry then
+		return
+	end
+
+	-- Already under the crosshair: the player's own shot covers it.
+	if entry.angle and entry.angle <= ALREADY_ON_TARGET then
+		return
+	end
+	if not chancePass() then
+		return
+	end
+
+	lastFire = tick()
+	pcall(shoot, entry, origin)
 end
 
 function Silent.Unload()
-	disengage()
-	state.position = nil
+	cachedRemote = nil
+	util = nil
+	enumLibrary = nil
+	fighterController = nil
+	ready = false
 end
 
 return Silent

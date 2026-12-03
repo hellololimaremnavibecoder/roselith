@@ -36,7 +36,7 @@ local function ensureCircle()
 		created.Thickness = 1
 		created.NumSides = 64
 		created.Transparency = 1
-		created.Color = Color3.fromRGB(124, 227, 198)
+		created.Color = Color3.fromRGB(226, 110, 148)
 		created.Filled = false
 	end)
 	circle = created

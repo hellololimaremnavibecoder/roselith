@@ -239,34 +239,49 @@ function Runtime.worldToScreen(position)
 	return Vector2.new(point.X, point.Y), onScreen and point.Z > 0, point.Z
 end
 
-function Runtime.screenBounds(character)
-	if not character then
-		return nil
-	end
-	local ok, boundsCFrame, boundsSize = pcall(function()
-		return character:GetBoundingBox()
-	end)
-	if not ok or not boundsCFrame or not boundsSize then
-		return nil
-	end
-	local camera = workspace.CurrentCamera
-	if not camera then
-		return nil
-	end
+-- R6 + R15 body part names. Using a whitelist (instead of GetBoundingBox)
+-- keeps hats, accessories and the held weapon out of the box, which is what
+-- made every ESP rectangle tall and sloppy.
+local BODY_PART_SET = {
+	Head = true,
+	HumanoidRootPart = true,
+	Torso = true,
+	UpperTorso = true,
+	LowerTorso = true,
+	["Left Arm"] = true,
+	["Right Arm"] = true,
+	["Left Leg"] = true,
+	["Right Leg"] = true,
+	LeftUpperArm = true,
+	LeftLowerArm = true,
+	LeftHand = true,
+	RightUpperArm = true,
+	RightLowerArm = true,
+	RightHand = true,
+	LeftUpperLeg = true,
+	LeftLowerLeg = true,
+	LeftFoot = true,
+	RightUpperLeg = true,
+	RightLowerLeg = true,
+	RightFoot = true,
+}
+
+local function projectBounds(camera, minPoint, maxPoint)
 	local minX, minY = math.huge, math.huge
 	local maxX, maxY = -math.huge, -math.huge
-	local visibleCorners = 0
+	local visible = 0
+
 	for xSign = -1, 1, 2 do
 		for ySign = -1, 1, 2 do
 			for zSign = -1, 1, 2 do
-				local corner = boundsCFrame * Vector3.new(
-					xSign * boundsSize.X * 0.5,
-					ySign * boundsSize.Y * 0.5,
-					zSign * boundsSize.Z * 0.5
+				local corner = Vector3.new(
+					xSign < 0 and minPoint.X or maxPoint.X,
+					ySign < 0 and minPoint.Y or maxPoint.Y,
+					zSign < 0 and minPoint.Z or maxPoint.Z
 				)
 				local point = camera:WorldToViewportPoint(corner)
 				if point.Z > 0 then
-					visibleCorners = visibleCorners + 1
+					visible = visible + 1
 					minX = math.min(minX, point.X)
 					minY = math.min(minY, point.Y)
 					maxX = math.max(maxX, point.X)
@@ -275,15 +290,71 @@ function Runtime.screenBounds(character)
 			end
 		end
 	end
-	if visibleCorners < 4 then
+
+	if visible < 1 then
 		return nil
 	end
+
 	return {
 		x = minX,
 		y = minY,
-		width = math.max(maxX - minX, 1),
-		height = math.max(maxY - minY, 1),
+		width = math.max(maxX - minX, 2),
+		height = math.max(maxY - minY, 2),
 	}
+end
+
+function Runtime.screenBounds(character)
+	if not character then
+		return nil
+	end
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return nil
+	end
+
+	local minPoint = Vector3.new(math.huge, math.huge, math.huge)
+	local maxPoint = Vector3.new(-math.huge, -math.huge, -math.huge)
+	local found = 0
+
+	for _, part in ipairs(character:GetChildren()) do
+		if part:IsA("BasePart") and BODY_PART_SET[part.Name] then
+			local half = part.Size * 0.5
+			local cf = part.CFrame
+			for xSign = -1, 1, 2 do
+				for ySign = -1, 1, 2 do
+					for zSign = -1, 1, 2 do
+						local point = cf * Vector3.new(xSign * half.X, ySign * half.Y, zSign * half.Z)
+						minPoint = Vector3.new(
+							math.min(minPoint.X, point.X),
+							math.min(minPoint.Y, point.Y),
+							math.min(minPoint.Z, point.Z)
+						)
+						maxPoint = Vector3.new(
+							math.max(maxPoint.X, point.X),
+							math.max(maxPoint.Y, point.Y),
+							math.max(maxPoint.Z, point.Z)
+						)
+					end
+				end
+			end
+			found = found + 1
+		end
+	end
+
+	-- Custom rigs fall back to the model bounds so nothing disappears.
+	if found < 2 then
+		local ok, boundsCFrame, boundsSize = pcall(function()
+			return character:GetBoundingBox()
+		end)
+		if not ok or not boundsCFrame or not boundsSize then
+			return nil
+		end
+		local half = boundsSize * 0.5
+		minPoint = boundsCFrame.Position - half
+		maxPoint = boundsCFrame.Position + half
+	end
+
+	return projectBounds(camera, minPoint, maxPoint)
 end
 
 --------------------------------------------------------------------------------

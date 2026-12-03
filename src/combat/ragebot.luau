@@ -18,9 +18,25 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local localPlayer = Players.LocalPlayer
 
 local SLOT_INDEX = { Primary = 1, Secondary = 2, Melee = 3 }
-local SINK_HEIGHT = -500
 local VOID_FLOOR = -40
+-- Anything faster than this risks the server kicking the client for remote
+-- spam long before it helps the aim.
+local MIN_FIRE_RATE = 0.05
 local DANGER_NAMES = { "kill", "lava", "death", "hazard", "damage", "chainsaw", "subspace tripmine" }
+
+-- A NaN or infinite CFrame assigned to a humanoid root hard-crashes the client,
+-- so every position that reaches a CFrame write is checked first.
+local function finiteVector(vector)
+	if typeof(vector) ~= "Vector3" then
+		return false
+	end
+	return vector.X == vector.X
+		and vector.Y == vector.Y
+		and vector.Z == vector.Z
+		and math.abs(vector.X) < 1e6
+		and math.abs(vector.Y) < 1e6
+		and math.abs(vector.Z) < 1e6
+end
 
 local util, enumLibrary, fighterController, spectateController
 local cachedRemote
@@ -350,19 +366,23 @@ local function isDangerous(obj)
 	return false
 end
 
+-- Disarm, never move. Teleporting map parts to y = -500 and anchoring them
+-- rips the map out from under the physics solver, which is what was crashing
+-- the client. Turning off collision and touch is enough to make a hazard inert.
 local function sink(obj)
 	if obj:IsA("BasePart") then
-		obj.CFrame = CFrame.new(obj.Position.X, SINK_HEIGHT, obj.Position.Z)
-		obj.AssemblyLinearVelocity = Vector3.zero
-		obj.AssemblyAngularVelocity = Vector3.zero
-		obj.Anchored = true
+		pcall(function()
+			obj.CanCollide = false
+			obj.CanTouch = false
+		end)
 	elseif obj:IsA("Model") then
-		local primary = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
-		if primary then
-			primary.CFrame = CFrame.new(primary.Position.X, SINK_HEIGHT, primary.Position.Z)
-			primary.AssemblyLinearVelocity = Vector3.zero
-			primary.AssemblyAngularVelocity = Vector3.zero
-			primary.Anchored = true
+		for _, part in ipairs(obj:GetDescendants()) do
+			if part:IsA("BasePart") then
+				pcall(function()
+					part.CanCollide = false
+					part.CanTouch = false
+				end)
+			end
 		end
 	end
 end
@@ -478,6 +498,10 @@ end
 --------------------------------------------------------------------------------
 
 local function desyncTo(myRoot, targetCF)
+	if not myRoot or not myRoot.Parent or not finiteVector(targetCF.Position) then
+		return
+	end
+
 	local oldCF = myRoot.CFrame
 	local oldVelocity = myRoot.AssemblyLinearVelocity
 	local oldRotation = myRoot.AssemblyAngularVelocity
@@ -509,7 +533,13 @@ end
 
 local function fire(item, originCF, head)
 	local remote = useItemRemote()
-	if not remote then
+	if not remote or not item or not head then
+		return
+	end
+	if not finiteVector(head.Position) or not finiteVector(originCF.Position) then
+		return
+	end
+	if type(util) ~= "table" or type(util.EncodeCFrame) ~= "function" then
 		return
 	end
 
@@ -532,6 +562,15 @@ local function fire(item, originCF, head)
 	local key2 = string.char(2)
 	local key3 = string.char(3)
 
+	local objectId
+	local enumOk, startShooting = pcall(function()
+		objectId = item:Get("ObjectID")
+		return enumLibrary:ToEnum("StartShooting")
+	end)
+	if not enumOk or objectId == nil or startShooting == nil then
+		return
+	end
+
 	local cameraData = {}
 	cameraData[key1] = {
 		[key0] = util:EncodeCFrame(aimCF),
@@ -540,12 +579,9 @@ local function fire(item, originCF, head)
 		[key3] = util:EncodeCFrame(head.CFrame:ToObjectSpace(CFrame.new(aimedPosition))),
 	}
 
-	remote:FireServer(
-		item:Get("ObjectID"),
-		enumLibrary:ToEnum("StartShooting"),
-		cameraData,
-		nil
-	)
+	pcall(function()
+		remote:FireServer(objectId, startShooting, cameraData, nil)
+	end)
 end
 
 --------------------------------------------------------------------------------
@@ -627,10 +663,17 @@ local function onHeartbeat()
 		return
 	end
 	local fireRate = Settings.number("rage_firerate", 0.05)
+	if fireRate < MIN_FIRE_RATE then
+		fireRate = MIN_FIRE_RATE
+	end
 	if tick() - lastFire < fireRate then
 		return
 	end
 	lastFire = tick()
+
+	if not finiteVector(targetRoot.Position) or not finiteVector(targetHead.Position) then
+		return
+	end
 
 	local targetPosition
 	if Settings.bool("rage_desync") then
@@ -644,14 +687,17 @@ local function onHeartbeat()
 
 	local desyncCF
 	if targetPosition then
+		-- Opt-in and risky: this moves your root for one frame, which some
+		-- servers read as a position desync.
 		desyncCF = CFrame.lookAt(targetPosition, targetHead.Position) * CFrame.Angles(math.rad(180), 0, 0)
+		desyncTo(root, desyncCF)
 	else
-		desyncCF = root.CFrame
+		-- Default path: fire from the real camera and never write a CFrame.
+		-- Same result, no teleport, nothing for position validation to flag.
+		local camera = Runtime and Runtime.camera()
+		desyncCF = camera and camera.CFrame or root.CFrame
 	end
 
-	if targetPosition then
-		desyncTo(root, desyncCF)
-	end
 	pcall(fire, item, desyncCF, targetHead)
 end
 
