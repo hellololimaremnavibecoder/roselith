@@ -6,26 +6,13 @@ local ctx = ...
 
 local Aimbot = { __name = "aimbot" }
 
-local Runtime, Settings, Targets
+local Runtime, Settings, Targets, Keybinds
 
 local circle = nil
 local activeTarget = nil
 
-local KEY_ALIASES = {
-	["mouse 1"] = "MouseButton1",
-	["mouse 2"] = "MouseButton2",
-	["mouse 3"] = "MouseButton3",
-}
-
 local function activationHeld()
-	local raw = string.lower(Settings.text("aim_key", "Mouse 2"))
-	if raw == "always" then
-		return true
-	end
-	if raw == "none" then
-		return false
-	end
-	return Runtime.keyDown(KEY_ALIASES[raw] or Settings.text("aim_key", "Mouse 2"))
+	return Keybinds ~= nil and Keybinds.active("aim_key")
 end
 
 --------------------------------------------------------------------------------
@@ -136,9 +123,13 @@ function Aimbot.Init()
 	Runtime = ctx.modules.runtime
 	Settings = ctx.modules.settings
 	Targets = ctx.modules.targets
+	Keybinds = ctx.modules.keybinds
 end
 
 function Aimbot.Update(delta)
+	if not Targets then
+		return
+	end
 	local enabled = Settings.bool("aim_enabled")
 	local fov = Settings.number("aim_fov", 130)
 	local center = Runtime.screenCenter()

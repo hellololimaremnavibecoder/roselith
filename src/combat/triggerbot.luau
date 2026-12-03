@@ -6,7 +6,7 @@ local ctx = ...
 
 local Triggerbot = { __name = "triggerbot" }
 
-local Runtime, Settings, Targets
+local Runtime, Settings, Targets, Keybinds
 
 local accumulated = 0
 local lastClick = 0
@@ -98,27 +98,20 @@ local function fire()
 end
 
 local function activationHeld()
-	local key = string.lower(Settings.text("trigger_key", "always"))
-	if key == "always" then
-		return true
-	end
-	if key == "mouse 1" then
-		return Runtime.keyDown("MouseButton1")
-	elseif key == "mouse 2" then
-		return Runtime.keyDown("MouseButton2")
-	elseif key == "none" then
-		return false
-	end
-	return Runtime.keyDown(key)
+	return Keybinds ~= nil and Keybinds.active("trigger_key")
 end
 
 function Triggerbot.Init()
 	Runtime = ctx.modules.runtime
 	Settings = ctx.modules.settings
 	Targets = ctx.modules.targets
+	Keybinds = ctx.modules.keybinds
 end
 
 function Triggerbot.Update(delta)
+	if not Targets then
+		return
+	end
 	if not Settings.bool("trigger_enabled") then
 		accumulated = 0
 		return

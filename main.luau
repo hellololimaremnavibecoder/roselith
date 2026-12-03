@@ -1,6 +1,14 @@
 --[[
-	testing overrides:
-		getgenv().RoselithRepo = "hellololimaremnavibecoder/roselith"
+	Roselith :: loader
+	Single-file entrypoint. Pulls every module from the repo's src/ tree and boots
+	them in dependency order. No packer, no build step: edit src/, push, and the
+	loadstring picks the change up.
+
+	Set REPO below to your GitHub "owner/name". Keep the repo public: raw
+	GitHub URLs do not carry credentials.
+
+	Overrides, handy while testing:
+		getgenv().RoselithRepo = "someone/roselith"
 		getgenv().RoselithBranch = "dev"
 ]]
 
@@ -11,9 +19,9 @@ local function env()
 	return shared or {}
 end
 
-local REPO = env().RoselithRepo or "hellololimaremnavibecoder/roselith"
+local REPO = env().RoselithRepo or "owner/repo"
 local BRANCH = env().RoselithBranch or "main"
-local VERSION = "0.2.0"
+local VERSION = "0.3.0"
 
 -- re-executing the loadstring should replace the old instance, not stack on it
 local previous = env().Roselith
@@ -27,6 +35,7 @@ local BASE = string.format("https://raw.githubusercontent.com/%s/%s/src/", REPO,
 local ORDER = {
 	"core/runtime",
 	"core/settings",
+	"core/keybinds",
 	"core/config",
 	"core/notify",
 	"net/hook",
@@ -148,6 +157,26 @@ for _, name in ipairs(loadedOrder) do
 		if not ok then
 			report(name .. ".Init: " .. tostring(err))
 		end
+	end
+end
+
+-- Settings.set writes straight into the flag table, which the features read.
+-- When a value comes from a saved config the matching pack element also has to
+-- move, otherwise the UI shows the old value and the next click overwrites the
+-- loaded one. The pack exposes one setter per element for exactly this.
+ctx.replaceFlagValue = function(flag, value)
+	local window = modules.window
+	local pack = window and type(window.pack) == "function" and window.pack() or nil
+	local setters = pack and pack.config_flags
+	local setter = type(setters) == "table" and setters[flag] or nil
+	if type(setter) ~= "function" then
+		return
+	end
+	-- the colour picker takes (color, transparency); everything else takes one value
+	if typeof(value) == "Color3" then
+		pcall(setter, value, 0)
+	else
+		pcall(setter, value)
 	end
 end
 

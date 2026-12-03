@@ -6,7 +6,7 @@ local ctx = ...
 
 local Menu = { __name = "menu" }
 
-local Window, Settings, packHolder
+local Window, Settings, packHolder, Keybinds
 
 --------------------------------------------------------------------------------
 -- element helpers
@@ -56,7 +56,7 @@ end
 local function colour(section, name, flag)
 	local default = Settings.defaultFor(flag)
 	if typeof(default) ~= "Color3" then
-		default = Color3.fromRGB(124, 227, 198)
+		default = Color3.fromRGB(226, 110, 148)
 	end
 	section:colorpicker({
 		object = name,
@@ -80,6 +80,20 @@ local function textbox(section, name, flag, tooltip)
 	})
 end
 
+-- Any keyboard key or mouse button. Right-clicking the bind opens the pack's
+-- press / hold / always menu.
+local function keybind(section, name, flag, defaultKey, mode, tooltip)
+	section:keybind({
+		name = name,
+		flag = flag,
+		default = defaultKey,
+		mode = mode or "hold",
+		display = name,
+		keybind_name = name,
+		tooltip = tooltip,
+	})
+end
+
 --------------------------------------------------------------------------------
 -- tabs
 --------------------------------------------------------------------------------
@@ -89,7 +103,7 @@ local function buildAim(window)
 
 	local bot = aim:section({ name = "aimbot" })
 	toggle(bot, "enabled", "aim_enabled", "camera assist while the activation key is held")
-	dropdown(bot, "activation", "aim_key", { "Mouse 2", "Mouse 1", "Always", "None" }, "which input arms the aimbot")
+	keybind(bot, "activation", "aim_key", Enum.UserInputType.MouseButton2, "hold", "any key; right-click the bind for always / toggle / hold")
 	slider(bot, "fov", "aim_fov", 10, 400, "px", 1, "pixel radius from the crosshair")
 	slider(bot, "smoothing", "aim_smooth", 1, 30, "", 1, "lower is faster")
 	dropdown(bot, "hit part", "aim_part", { "head", "torso", "root", "closest" })
@@ -104,17 +118,11 @@ local function buildAim(window)
 	local rage = aim:section({ name = "ragebot" })
 	toggle(rage, "enabled", "rage_enabled", "drive the fighter remote directly at the closest enemy")
 	dropdown(rage, "weapon slot", "rage_slot", { "Primary", "Secondary", "Melee" }, "slot re-equipped while active")
-	slider(rage, "fire rate", "rage_firerate", 0.0005, 0.5, "s", 0.0005, "delay between UseItem pushes")
-	toggle(rage, "random teleport", "rage_random_teleport", "scatter the shot origin around the target")
-	slider(rage, "min radius", "rage_min_radius", 1, 20, "st", 0.5)
-	slider(rage, "max radius", "rage_max_radius", 1, 20, "st", 0.5)
-	slider(rage, "height min", "rage_height_min", -10, 10, "st", 0.5)
-	slider(rage, "height max", "rage_height_max", -10, 10, "st", 0.5)
-	slider(rage, "behind distance", "rage_behind", 0, 20, "st", 0.5, "used when random teleport is off")
-	slider(rage, "death drop", "rage_death_drop", -20, 0, "st", 0.5, "origin offset once the target is dead")
+	slider(rage, "fire rate", "rage_firerate", 0.0005, 0.5, "s", 0.0005, "delay between UseItem pushes; 0.05 is ~20/s")
+	toggle(rage, "desync", "rage_desync", "step onto the target for the single frame each shot is sent; off fires without moving you")
 
 	local extra = aim:section({ name = "rage extras", side = "right" })
-	toggle(extra, "invisible", "rage_invisible", "drop collision on everything but the root")
+	toggle(extra, "invisible", "rage_invisible", "hide locally and drop body collision; feet stay solid")
 	toggle(extra, "anti hazard", "rage_antihazard", "sink kill bricks, lava and tripmines")
 	toggle(extra, "play emote", "rage_emote_enabled", "loop the emote while the ragebot is on")
 	toggle(extra, "stop emote on move", "rage_stop_on_move")
@@ -135,7 +143,7 @@ local function buildAim(window)
 
 	local trigger = aim:section({ name = "triggerbot", side = "right" })
 	toggle(trigger, "enabled", "trigger_enabled")
-	dropdown(trigger, "activation", "trigger_key", { "Always", "Mouse 1", "Mouse 2", "None" })
+	keybind(trigger, "activation", "trigger_key", Enum.UserInputType.MouseButton1, "always", "any key; right-click the bind for always / toggle / hold")
 	slider(trigger, "fov", "trigger_fov", 0, 100, "px", 1, "ring of alternate rays around the crosshair")
 	slider(trigger, "reaction", "trigger_delay", 0, 300, "ms", 5)
 	slider(trigger, "max distance", "trigger_maxdist", 50, 2000, "st", 50)
@@ -204,14 +212,7 @@ local function buildConfig(window)
 	local config = window:tab({ name = "config" })
 
 	local api = config:section({ name = "script" })
-	api:keybind({
-		name = "menu bind",
-		default = Enum.KeyCode.RightShift,
-		display = "menu",
-		callback = function()
-			Window.setVisible(true)
-		end,
-	})
+	keybind(api, "menu bind", "menu_key", Enum.KeyCode.RightShift, "toggle", "any key; right-click the bind for always / toggle / hold")
 	api:button({
 		name = "unload roselith",
 		callback = function()
@@ -282,9 +283,13 @@ end
 -- lifecycle
 --------------------------------------------------------------------------------
 
+local menuOpen = true
+local lastPresses = 0
+
 function Menu.Init()
 	Window = ctx.modules.window
 	Settings = ctx.modules.settings
+	Keybinds = ctx.modules.keybinds
 
 	if not Window.ready() then
 		return
@@ -298,8 +303,20 @@ function Menu.Init()
 	buildPlayer(window)
 	buildWorld(window)
 	buildConfig(window)
+end
 
-	Window.notify("roselith " .. tostring(ctx.version) .. " loaded")
+-- Edge-triggered on the physical press, not on the latched state, so one press
+-- always means one open/close no matter which mode the bind is set to.
+function Menu.Update()
+	if not Keybinds then
+		return
+	end
+	local count = Keybinds.presses("menu_key")
+	if count ~= lastPresses then
+		lastPresses = count
+		menuOpen = not menuOpen
+		Window.setVisible(menuOpen)
+	end
 end
 
 return Menu

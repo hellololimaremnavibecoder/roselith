@@ -18,13 +18,12 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local localPlayer = Players.LocalPlayer
 
 local SLOT_INDEX = { Primary = 1, Secondary = 2, Melee = 3 }
-local RESTORE_BIND = "__roselith_rage_restore"
 local SINK_HEIGHT = -500
 local VOID_FLOOR = -40
-local VOID_RETURN = 50
 local DANGER_NAMES = { "kill", "lava", "death", "hazard", "damage", "chainsaw", "subspace tripmine" }
 
 local util, enumLibrary, fighterController, spectateController
+local cachedRemote
 local ready = false
 local lastResolve = 0
 
@@ -32,11 +31,13 @@ local character, humanoid, root
 local currentTrack
 local loadedEmote = nil
 local lastPosition = Vector3.zero
+local lastSafeCF = nil
 local lastFire = 0
+local pendingRestore = nil
+local restoreConnection = nil
 local deflecting = {}
-local originalCollision = {}
-local collisionDropped = false
 local connections = {}
+local charConnections = {}
 local running = false
 
 local function report(message)
@@ -85,10 +86,14 @@ local function resolve()
 end
 
 local function useItemRemote()
+	if cachedRemote and cachedRemote.Parent then
+		return cachedRemote
+	end
 	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 	local replication = remotes and remotes:FindFirstChild("Replication")
 	local fighter = replication and replication:FindFirstChild("Fighter")
-	return fighter and fighter:FindFirstChild("UseItem") or nil
+	cachedRemote = fighter and fighter:FindFirstChild("UseItem") or nil
+	return cachedRemote
 end
 
 --------------------------------------------------------------------------------
@@ -162,51 +167,159 @@ local function loadTrack()
 	currentTrack = track
 end
 
-local function saveCollision()
-	originalCollision = {}
-	collisionDropped = false
+local invisible = false
+
+-- Local-only transparency. Cosmetic, no physics work at all.
+local function applyInvisible(part)
+	if part:IsA("BasePart") or part:IsA("Decal") then
+		part.LocalTransparencyModifier = invisible and 1 or 0
+	end
+end
+
+local function refreshInvisible()
 	if not character then
 		return
 	end
 	for _, part in ipairs(character:GetDescendants()) do
-		if part:IsA("BasePart") and part ~= root then
-			originalCollision[part] = part.CanCollide
-		end
+		applyInvisible(part)
 	end
 end
 
-local function dropCollision()
-	if not character then
+local function setInvisible(on)
+	if on == invisible then
 		return
 	end
-	for _, part in ipairs(character:GetDescendants()) do
-		if part:IsA("BasePart") and part ~= root then
-			if originalCollision[part] == nil then
-				originalCollision[part] = part.CanCollide
-			end
-			if part.CanCollide then
-				part.CanCollide = false
-			end
-		end
-	end
+	invisible = on
+	refreshInvisible()
 end
 
-local function restoreCollision()
-	for part, baseline in pairs(originalCollision) do
-		if part and part.Parent then
+--------------------------------------------------------------------------------
+-- collision drop ("invisible" extras)
+--------------------------------------------------------------------------------
+
+-- These stay solid while the rest of the body drops collision, otherwise the
+-- character has no ground contact and falls straight into the void.
+local GROUND_PARTS = {
+	LeftFoot = true,
+	RightFoot = true,
+	["Left Leg"] = true,
+	["Right Leg"] = true,
+	LeftLeg = true,
+	RightLeg = true,
+}
+
+local FOOT_NAMES = { "LeftFoot", "RightFoot", "Left Leg", "Right Leg", "LeftLeg", "RightLeg" }
+
+local collisionOff = false
+local collisionBaseline = {}
+local rootFallback = false
+
+local function hasFootContact()
+	if not character then
+		return false
+	end
+	for _, name in ipairs(FOOT_NAMES) do
+		if character:FindFirstChild(name) then
+			return true
+		end
+	end
+	return false
+end
+
+local function applyCollision(part)
+	if not part:IsA("BasePart") then
+		return
+	end
+
+	if part == root then
+		-- Custom rigs without feet have nothing to stand on, so keep the root
+		-- solid as a fallback instead of dropping the player into the void.
+		if collisionOff and rootFallback then
+			if collisionBaseline[part] == nil then
+				collisionBaseline[part] = part.CanCollide
+			end
+			part.CanCollide = true
+		elseif collisionBaseline[part] ~= nil then
+			part.CanCollide = collisionBaseline[part]
+			collisionBaseline[part] = nil
+		end
+		return
+	end
+
+	if GROUND_PARTS[part.Name] then
+		local baseline = collisionBaseline[part]
+		if baseline ~= nil then
 			part.CanCollide = baseline
+			collisionBaseline[part] = nil
 		end
+		return
 	end
+
+	if collisionOff then
+		if collisionBaseline[part] == nil then
+			collisionBaseline[part] = part.CanCollide
+		end
+		part.CanCollide = false
+	elseif collisionBaseline[part] ~= nil then
+		part.CanCollide = collisionBaseline[part]
+		collisionBaseline[part] = nil
+	end
+end
+
+local function refreshCollision()
+	if not character then
+		return
+	end
+	rootFallback = not hasFootContact()
+	for _, part in ipairs(character:GetDescendants()) do
+		applyCollision(part)
+	end
+end
+
+-- State changes only. The old build rewrote CanCollide on every part every
+-- frame, which forced a physics broadphase rebuild each frame.
+local function setCollisionOff(on)
+	if on == collisionOff then
+		return
+	end
+	collisionOff = on
+	refreshCollision()
 end
 
 local function onCharacter(char)
+	-- Restore the outgoing body first. Disconnecting without restoring is how a
+	-- dropped-collision or desynced character ends up falling forever.
+	setCollisionOff(false)
+	setInvisible(false)
+
+	for _, connection in ipairs(charConnections) do
+		pcall(function()
+			connection:Disconnect()
+		end)
+	end
+	charConnections = {}
+
 	character = char
 	humanoid = char:WaitForChild("Humanoid", 10)
 	root = char:WaitForChild("HumanoidRootPart", 10)
 	lastPosition = root and root.Position or Vector3.zero
+	lastSafeCF = root and root.CFrame or nil
 	currentTrack = nil
 	loadedEmote = nil
-	saveCollision()
+	invisible = false
+	collisionOff = false
+	collisionBaseline = {}
+
+	charConnections[#charConnections + 1] = char.DescendantAdded:Connect(function(part)
+		if invisible then
+			applyInvisible(part)
+		end
+		if collisionOff then
+			rootFallback = not hasFootContact()
+			applyCollision(part)
+		end
+	end)
+
 	task.wait(0.5)
 	if Settings.bool("rage_enabled") and Settings.bool("rage_emote_enabled") then
 		loadTrack()
@@ -218,6 +331,16 @@ end
 --------------------------------------------------------------------------------
 
 local function isDangerous(obj)
+	if obj:IsA("Model") then
+		if Players:GetPlayerFromCharacter(obj) then
+			return false
+		end
+	elseif obj:IsA("BasePart") then
+		local model = obj:FindFirstAncestorOfClass("Model")
+		if model and Players:GetPlayerFromCharacter(model) then
+			return false
+		end
+	end
 	local name = string.lower(obj.Name)
 	for _, needle in ipairs(DANGER_NAMES) do
 		if string.find(name, needle, 1, true) then
@@ -244,13 +367,31 @@ local function sink(obj)
 	end
 end
 
-local function cleanDangerous()
-	if not Settings.bool("rage_enabled") or not Settings.bool("rage_antihazard") then
-		return
-	end
-	for _, obj in ipairs(Workspace:GetDescendants()) do
+-- One cheap pass each time the ragebot is armed, then DescendantAdded covers
+-- new hazards. Never call Workspace:GetDescendants() here: on a big map that
+-- single call is what froze the game.
+local function scanHazards()
+	local deadline = os.clock() + 0.01
+	local seen = 0
+
+	local function visit(obj)
 		if isDangerous(obj) then
 			pcall(sink, obj)
+		end
+		seen = seen + 1
+		return seen % 200 == 0 and os.clock() > deadline
+	end
+
+	for _, child in ipairs(Workspace:GetChildren()) do
+		if visit(child) then
+			return
+		end
+		if child:IsA("Model") or child:IsA("Folder") then
+			for _, descendant in ipairs(child:GetChildren()) do
+				if visit(descendant) then
+					return
+				end
+			end
 		end
 	end
 end
@@ -336,25 +477,12 @@ end
 -- firing
 --------------------------------------------------------------------------------
 
-local function randomTenths(low, high)
-	if high < low then
-		high = low
-	end
-	local lo = math.floor(low * 10 + 0.5)
-	local hi = math.floor(high * 10 + 0.5)
-	if hi < lo then
-		hi = lo
-	end
-	return math.random(lo, hi) / 10
-end
-
 local function desyncTo(myRoot, targetCF)
 	local oldCF = myRoot.CFrame
 	local oldVelocity = myRoot.AssemblyLinearVelocity
 	local oldRotation = myRoot.AssemblyAngularVelocity
-	myRoot.CFrame = targetCF
-	RunService:BindToRenderStep(RESTORE_BIND, 101, function()
-		RunService:UnbindFromRenderStep(RESTORE_BIND)
+
+	local function restore()
 		if myRoot and myRoot.Parent then
 			pcall(function()
 				myRoot.CFrame = oldCF
@@ -362,7 +490,21 @@ local function desyncTo(myRoot, targetCF)
 				myRoot.AssemblyAngularVelocity = oldRotation
 			end)
 		end
+	end
+
+	-- Keep the pending restore reachable: if the script unloads mid-shot the
+	-- character must still be put back where it was.
+	pendingRestore = restore
+	myRoot.CFrame = targetCF
+
+	local connection
+	connection = RunService.RenderStepped:Connect(function()
+		connection:Disconnect()
+		restoreConnection = nil
+		pendingRestore = nil
+		restore()
 	end)
+	restoreConnection = connection
 end
 
 local function fire(item, originCF, head)
@@ -377,7 +519,13 @@ local function fire(item, originCF, head)
 		(math.random() - 0.5) * 0.1
 	)
 	local aimedPosition = head.Position + jitter
-	local aimCF = CFrame.lookAt(originCF.Position, head.Position)
+	local originPosition = originCF.Position
+	if (originPosition - head.Position).Magnitude < 0.05 then
+		-- CFrame.lookAt with a zero-length direction produces NaNs, which put
+		-- the character at invalid coordinates. Nudge instead.
+		originPosition = originPosition + Vector3.new(0, 0.1, 0)
+	end
+	local aimCF = CFrame.lookAt(originPosition, head.Position)
 
 	local key0 = string.char(0)
 	local key1 = string.char(1)
@@ -414,13 +562,37 @@ local function onHeartbeat()
 		resolve()
 	end
 
+	-- Absolutely nothing below this point may run while the ragebot is off.
+	-- The old build did the "anti void" rescue before this check, so a disabled
+	-- ragebot still wrote root.CFrame every frame and could drop you into the
+	-- map. Turning the toggle off must mean zero CFrame and zero collision
+	-- writes.
+	if not Settings.bool("rage_enabled") then
+		if invisible then
+			setInvisible(false)
+		end
+		if collisionOff then
+			setCollisionOff(false)
+		end
+		return
+	end
+
 	if not character or not root or not root.Parent then
 		return
 	end
 
+	setInvisible(Settings.bool("rage_invisible"))
+	setCollisionOff(Settings.bool("rage_invisible"))
+
+	-- Only ever rescue back to a spot we actually stood on. No hardcoded
+	-- height: on a floating map y = 50 is under the world.
 	if root.Position.Y < VOID_FLOOR then
-		root.CFrame = CFrame.new(root.Position.X, VOID_RETURN, root.Position.Z)
-		root.AssemblyLinearVelocity = Vector3.zero
+		if lastSafeCF then
+			root.CFrame = lastSafeCF
+			root.AssemblyLinearVelocity = Vector3.zero
+		end
+	elseif root.Position.Y > 5 and humanoid and humanoid.FloorMaterial ~= Enum.Material.Air then
+		lastSafeCF = root.CFrame
 	end
 
 	if Settings.bool("rage_stop_on_move") and currentTrack and currentTrack.IsPlaying then
@@ -432,7 +604,7 @@ local function onHeartbeat()
 	end
 	lastPosition = root.Position
 
-	if not ready or not Settings.bool("rage_enabled") then
+	if not ready then
 		return
 	end
 
@@ -444,36 +616,7 @@ local function onHeartbeat()
 	end
 
 	local targetHumanoid = targetPlayer.Character and targetPlayer.Character:FindFirstChildWhichIsA("Humanoid")
-	local dead = not targetHumanoid or targetHumanoid.Health <= 0 or targetHumanoid.Health <= -150
-
-	local desyncCF
-	if dead then
-		local drop = Settings.number("rage_death_drop", -5.5)
-		desyncCF = CFrame.new(targetRoot.Position + Vector3.new(0, drop, 0))
-	else
-		local targetPosition
-		if Settings.bool("rage_random_teleport") then
-			local angle = math.random() * math.pi * 2
-			local radius = randomTenths(Settings.number("rage_min_radius", 3), Settings.number("rage_max_radius", 8))
-			local height = randomTenths(Settings.number("rage_height_min", -1), Settings.number("rage_height_max", 3))
-			targetPosition = targetRoot.Position + Vector3.new(math.cos(angle) * radius, height, math.sin(angle) * radius)
-		else
-			local behind = Settings.number("rage_behind", 5)
-			targetPosition = targetRoot.CFrame:PointToWorldSpace(Vector3.new(0, 0, behind))
-		end
-
-		local outOfBounds = targetPosition.Y < 0 or targetPosition.Y > 200
-		local tooFar = (targetPosition - targetRoot.Position).Magnitude > 25
-		if outOfBounds or tooFar then
-			targetPosition = targetRoot.Position + Vector3.new(0, 2, 2)
-		end
-
-		desyncCF = CFrame.lookAt(targetPosition, targetHead.Position) * CFrame.Angles(math.rad(180), 0, 0)
-	end
-
-	desyncTo(root, desyncCF)
-
-	if dead or deflecting[targetPlayer] then
+	if not targetHumanoid or targetHumanoid.Health <= 0 or deflecting[targetPlayer] then
 		return
 	end
 	if not fighterController.LocalFighter then
@@ -483,12 +626,32 @@ local function onHeartbeat()
 	if not item then
 		return
 	end
-	local fireRate = Settings.number("rage_firerate", 0.0005)
+	local fireRate = Settings.number("rage_firerate", 0.05)
 	if tick() - lastFire < fireRate then
 		return
 	end
 	lastFire = tick()
 
+	local targetPosition
+	if Settings.bool("rage_desync") then
+		-- Fixed, predictable spot: a hair above the target's root, never a
+		-- random radius, never a random height, never below the target.
+		targetPosition = targetRoot.Position + Vector3.new(0, 1, 0)
+		if (targetPosition - targetHead.Position).Magnitude < 0.5 then
+			targetPosition = targetPosition + Vector3.new(0, 0.5, 0)
+		end
+	end
+
+	local desyncCF
+	if targetPosition then
+		desyncCF = CFrame.lookAt(targetPosition, targetHead.Position) * CFrame.Angles(math.rad(180), 0, 0)
+	else
+		desyncCF = root.CFrame
+	end
+
+	if targetPosition then
+		desyncTo(root, desyncCF)
+	end
 	pcall(fire, item, desyncCF, targetHead)
 end
 
@@ -513,18 +676,11 @@ function Ragebot.Init()
 
 	connections[#connections + 1] = RunService.Heartbeat:Connect(onHeartbeat)
 
-	connections[#connections + 1] = RunService.Stepped:Connect(function()
-		if Settings.bool("rage_enabled") and Settings.bool("rage_invisible") then
-			dropCollision()
-			collisionDropped = true
-		elseif collisionDropped then
-			restoreCollision()
-			collisionDropped = false
-		end
-	end)
-
 	connections[#connections + 1] = Workspace.DescendantAdded:Connect(function(obj)
-		if Settings.bool("rage_enabled") and Settings.bool("rage_antihazard") and isDangerous(obj) then
+		if not Settings.bool("rage_enabled") or not Settings.bool("rage_antihazard") then
+			return
+		end
+		if (obj:IsA("BasePart") or obj:IsA("Model")) and isDangerous(obj) then
 			pcall(sink, obj)
 		end
 	end)
@@ -544,9 +700,14 @@ function Ragebot.Init()
 	end)
 
 	task.spawn(function()
+		local wasArmed = false
 		while running do
-			cleanDangerous()
-			task.wait(0.5)
+			local armed = Settings.bool("rage_enabled") and Settings.bool("rage_antihazard")
+			if armed and not wasArmed then
+				scanHazards()
+			end
+			wasArmed = armed
+			task.wait(1)
 		end
 	end)
 
@@ -583,16 +744,34 @@ function Ragebot.Unload()
 	end
 	connections = {}
 
-	pcall(function()
-		RunService:UnbindFromRenderStep(RESTORE_BIND)
-	end)
+	-- Put the character back before dropping every reference: a shot that was
+	-- still waiting for its restore frame must not leave you at the target.
+	if restoreConnection then
+		pcall(function()
+			restoreConnection:Disconnect()
+		end)
+		restoreConnection = nil
+	end
+	if pendingRestore then
+		pcall(pendingRestore)
+		pendingRestore = nil
+	end
 
 	stopTrack(0)
-	restoreCollision()
+	setCollisionOff(false)
+	setInvisible(false)
+
+	for _, connection in ipairs(charConnections) do
+		pcall(function()
+			connection:Disconnect()
+		end)
+	end
+	charConnections = {}
 
 	deflecting = {}
-	originalCollision = {}
-	collisionDropped = false
+	collisionBaseline = {}
+	collisionOff = false
+	invisible = false
 	character = nil
 	humanoid = nil
 	root = nil

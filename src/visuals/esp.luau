@@ -19,25 +19,13 @@ local HEAD_DOT_SIZE = 6
 -- construction
 --------------------------------------------------------------------------------
 
-local function container()
-	local playerGui = nil
-	local ok, result = pcall(function()
-		return game:GetService("CoreGui")
-	end)
-	if ok and result then
-		return result
-	end
-	local player = Runtime.localPlayer()
-	if player then
-		playerGui = player:FindFirstChildOfClass("PlayerGui")
-	end
-	return playerGui
-end
-
+-- CoreGui is not writable in every executor/identity, and assigning there can
+-- throw. Try it, then fall back to PlayerGui instead of erroring every frame.
 local function ensureGui()
 	if gui and gui.Parent then
 		return gui
 	end
+
 	local screenGui = Instance.new("ScreenGui")
 	screenGui.Name = "Roselith"
 	screenGui.IgnoreGuiInset = true
@@ -45,12 +33,31 @@ local function ensureGui()
 	screenGui.DisplayOrder = 999
 	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
-	local parent = container()
-	if parent then
-		screenGui.Parent = parent
+	local candidates = {}
+	local ok, core = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	if ok and core then
+		candidates[#candidates + 1] = core
 	end
-	gui = screenGui
-	return gui
+	local player = Runtime.localPlayer()
+	local playerGui = player and player:FindFirstChildOfClass("PlayerGui")
+	if playerGui then
+		candidates[#candidates + 1] = playerGui
+	end
+
+	for _, parent in ipairs(candidates) do
+		local parented = pcall(function()
+			screenGui.Parent = parent
+		end)
+		if parented and screenGui.Parent then
+			gui = screenGui
+			return gui
+		end
+	end
+
+	screenGui:Destroy()
+	return nil
 end
 
 local function newInstance(className, properties)
@@ -351,7 +358,6 @@ function ESP.Init()
 	Runtime = ctx.modules.runtime
 	Settings = ctx.modules.settings
 	Targets = ctx.modules.targets
-	ensureGui()
 end
 
 function ESP.Update()
@@ -379,6 +385,10 @@ function ESP.Update()
 	local cameraPosition = camera.CFrame.Position
 	local localCharacter = Runtime.localPlayer() and Runtime.localPlayer().Character
 	local activePlayers = {}
+
+	if not Targets then
+		return
+	end
 
 	for _, entry in ipairs(Targets.players()) do
 		local include = showTeam or not entry.friendly

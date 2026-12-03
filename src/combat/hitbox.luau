@@ -55,6 +55,9 @@ function Hitbox.Init()
 end
 
 function Hitbox.Update()
+	if not Targets then
+		return
+	end
 	if not Settings.bool("hitbox_enabled") then
 		if next(originals) then
 			restoreAll()

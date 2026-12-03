@@ -147,35 +147,62 @@ local function refreshTarget()
 	state.position = entry and entry.position or nil
 end
 
-function Silent.Init()
-	Runtime = ctx.modules.runtime
-	Settings = ctx.modules.settings
-	Targets = ctx.modules.targets
-	Hook = ctx.modules.hook
+-- The namecall hook is the riskiest thing this project does: it edits the game
+-- metatable and replaces __namecall, which some titles treat as tampering and
+-- which some executors handle badly. Installing it on inject for a feature that
+-- is switched off was crashing clients, so it is now bound to the toggle.
+local hooked = false
 
+local function engage()
+	if hooked or not Hook then
+		return
+	end
 	local ok, reason = Hook.install()
 	if not ok then
 		state.reason = reason
 		ctx.report("silent aim unavailable: " .. tostring(reason))
 		return
 	end
-
 	Hook.register("Raycast", raycastHandler)
 	Hook.register("FindPartOnRay", rayObjectHandler)
 	Hook.register("FindPartOnRayWithIgnoreList", rayObjectHandler)
 	Hook.register("FindPartOnRayWithWhitelist", rayObjectHandler)
+	hooked = true
+end
+
+local function disengage()
+	if not hooked or not Hook then
+		return
+	end
+	for _, method in ipairs(METHODS) do
+		Hook.unregister(method)
+	end
+	Hook.uninstall()
+	hooked = false
+end
+
+function Silent.Init()
+	Runtime = ctx.modules.runtime
+	Settings = ctx.modules.settings
+	Targets = ctx.modules.targets
+	Hook = ctx.modules.hook
 end
 
 function Silent.Update()
+	if not Settings or not Targets then
+		return
+	end
+	local enabled = Settings.bool("silent_enabled")
+	if enabled and not hooked then
+		engage()
+	elseif not enabled and hooked then
+		disengage()
+	end
 	refreshTarget()
 end
 
 function Silent.Unload()
-	if Hook then
-		for _, method in ipairs(METHODS) do
-			Hook.unregister(method)
-		end
-	end
+	disengage()
 	state.position = nil
 end
 

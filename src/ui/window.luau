@@ -12,6 +12,24 @@ local CACHE_DIR = "Roselith"
 local CACHE_FILE = CACHE_DIR .. "/pack.lua"
 local MIN_PACK_SIZE = 5000
 
+-- Roselith brand: rose quartz on near-black. Applied before the window is
+-- built, so every element the pack constructs picks it up.
+local THEME = {
+	accent = Color3.fromRGB(226, 110, 148),
+	glow = Color3.fromRGB(150, 62, 92),
+}
+
+local function applyTheme(pack)
+	if type(pack.update_theme) ~= "function" then
+		return
+	end
+	for key, color in pairs(THEME) do
+		pcall(function()
+			pack:update_theme(key, color)
+		end)
+	end
+end
+
 local state = {
 	pack = nil,
 	window = nil,
@@ -148,6 +166,7 @@ function Window.Init()
 	end
 
 	state.pack = pack
+	applyTheme(pack)
 
 	if type(pack.flags) == "table" then
 		Settings.attach(pack.flags)
@@ -166,6 +185,8 @@ function Window.Init()
 	end
 
 	state.window = window
+	-- second pass catches any element the pack registered while building
+	applyTheme(pack)
 end
 
 function Window.pack()

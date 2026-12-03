@@ -77,6 +77,10 @@ local function encodeValue(value)
 			math.floor(value.B * 255 + 0.5)
 		)
 	end
+	-- keybinds are { key = EnumItem, mode = "hold"|"toggle"|"always", active }
+	if kind == "table" and typeof(value.key) == "EnumItem" and type(value.mode) == "string" then
+		return string.format("{ key = %q, mode = %q }", tostring(value.key), value.mode)
+	end
 	return nil
 end
 
@@ -116,13 +120,49 @@ local function decodeBody(body)
 	return table_
 end
 
+-- "Enum.KeyCode.Q" -> Enum.KeyCode.Q. Config files store enum items as text
+-- because a keybind table cannot be serialised any other way.
+local function toEnum(text)
+	if type(text) ~= "string" then
+		return nil
+	end
+	local parts = {}
+	for part in string.gmatch(text, "[%w_]+") do
+		parts[#parts + 1] = part
+	end
+	if #parts < 3 or parts[1] ~= "Enum" then
+		return nil
+	end
+	local group = Enum[parts[2]]
+	if not group then
+		return nil
+	end
+	local item = group[parts[3]]
+	if typeof(item) ~= "EnumItem" then
+		return nil
+	end
+	return item
+end
+
+local function isKeybind(value)
+	return type(value) == "table" and value.key ~= nil and type(value.mode) == "string"
+end
+
 local function applyFlags(flags)
 	local applied = 0
 	for key, value in pairs(flags) do
 		local default = Settings.defaultFor(key)
-		if default ~= nil and typeof(value) == typeof(default) then
-			Settings.set(key, value)
-			applied = applied + 1
+		if default ~= nil then
+			if isKeybind(value) then
+				local enum = toEnum(value.key) or (typeof(value.key) == "EnumItem" and value.key or nil)
+				if enum then
+					Settings.set(key, { key = enum, mode = value.mode, active = false })
+					applied = applied + 1
+				end
+			elseif typeof(value) == typeof(default) then
+				Settings.set(key, value)
+				applied = applied + 1
+			end
 		end
 	end
 	return applied
