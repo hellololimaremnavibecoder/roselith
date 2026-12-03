@@ -22,7 +22,7 @@ end
 local REPO = env().RoselithRepo or "hellololimaremnavibecoder/repo"
 local BRANCH = env().RoselithBranch or nil
 local VERSION = "0.3.1"
-local PLACEHOLDER = "owner/repo"
+local PLACEHOLDER = "hellololimaremnavibecoder/repo"
 
 -- re-executing the loadstring should replace the old instance, not stack on it
 local previous = env().Roselith
