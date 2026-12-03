@@ -8,7 +8,7 @@
 	GitHub URLs do not carry credentials.
 
 	Overrides, handy while testing:
-		getgenv().RoselithRepo = "hellololimaremnavibecoder/roselith"
+		getgenv().RoselithRepo = "someone/roselith"
 		getgenv().RoselithBranch = "dev"
 ]]
 
@@ -19,10 +19,32 @@ local function env()
 	return shared or {}
 end
 
-local REPO = env().RoselithRepo or "yourname/repo"
+local REPO = env().RoselithRepo or "owner/repo"
 local BRANCH = env().RoselithBranch or nil
-local VERSION = "0.3.1"
-local PLACEHOLDER = "hellololimaremnavibecoder/repo"
+local VERSION = "0.3.2"
+local PLACEHOLDER = "owner/repo"
+
+-- Literal examples people paste instead of their real account. Matching these
+-- gives a direct "that is the example, not your repo" message instead of a
+-- confusing 404 for a repo that does not exist.
+local EXAMPLE_REPOS = {
+	[PLACEHOLDER] = true,
+	["yourname/repo"] = true,
+	["yourname/roselith"] = true,
+	["your-name/repo"] = true,
+	["yourname/your-repo"] = true,
+	["username/repo"] = true,
+	["username/roselith"] = true,
+	["user/repo"] = true,
+	["name/repo"] = true,
+}
+
+local function isPlaceholder(repo)
+	if type(repo) ~= "string" then
+		return true
+	end
+	return repo == "" or EXAMPLE_REPOS[string.lower(repo)] == true
+end
 
 -- re-executing the loadstring should replace the old instance, not stack on it
 local previous = env().Roselith
@@ -177,14 +199,18 @@ end
 local modules = {}
 local loadedOrder = {}
 
-if REPO == PLACEHOLDER or REPO == "" then
+if isPlaceholder(REPO) then
 	showFailure(
-		"the repo is still \"" .. PLACEHOLDER .. "\"",
-		"edit main.luau and change\n"
-			.. "  local REPO = \"" .. PLACEHOLDER .. "\"\nto\n"
-			.. "  local REPO = \"yourname/roselith\"\n\n"
-			.. "or, if you paste this file into the executor, run this first:\n"
-			.. "  getgenv().RoselithRepo = \"yourname/roselith\""
+		"the repo is still an example, not yours",
+		"you set REPO to \"" .. tostring(REPO) .. "\"\n\n"
+			.. "open your repo in a browser; the address bar shows\n"
+			.. "  github.com/<username>/<repo>\n\n"
+			.. "then edit main.luau:\n"
+			.. "  local REPO = \"<username>/<repo>\"\n\n"
+			.. "for example, if the address is github.com/alex/roselith\n"
+			.. "  local REPO = \"alex/roselith\"\n\n"
+			.. "or, before running the script in the executor:\n"
+			.. "  getgenv().RoselithRepo = \"<username>/<repo>\""
 	)
 	return
 end
@@ -211,14 +237,16 @@ if not probed then
 	showFailure(
 		"could not download src/core/runtime.luau from " .. REPO,
 		"tried:\n  " .. table.concat(tried, "\n  ") .. "\n\n"
+			.. "open the first URL above in a browser, logged out.\n"
+			.. "if it 404s there, the loader will fail the same way.\n\n"
 			.. "check these, in order:\n"
 			.. "  1. the repo is PUBLIC (raw links do not carry your login)\n"
 			.. "  2. main.luau is at the repo root\n"
 			.. "  3. the folder is src/ at the repo root\n"
-			.. "     -> owner/roselith/src/core/runtime.luau\n"
-			.. "     not owner/roselith/roselith/src/... and not src/src/...\n"
+			.. "     -> " .. REPO .. "/src/core/runtime.luau\n"
+			.. "     not " .. REPO .. "/robollox/src/... and not src/src/...\n"
 			.. "  4. you edited the same main.luau you are executing\n"
-			.. "     (a local copy or an old raw link still has the placeholder)"
+			.. "     (a local copy or an old raw link still has the old repo)"
 	)
 	return
 end
