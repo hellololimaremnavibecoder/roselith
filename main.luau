@@ -19,7 +19,7 @@ local function env()
 	return shared or {}
 end
 
-local REPO = env().RoselithRepo or "owner/repo"
+local REPO = env().RoselithRepo or "hellololimaremnavibecoder/repo"
 local BRANCH = env().RoselithBranch or nil
 local VERSION = "0.3.2"
 local PLACEHOLDER = "owner/repo"
